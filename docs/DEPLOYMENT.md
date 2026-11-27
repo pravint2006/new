@@ -33,6 +33,37 @@ The controller identity needs read access to its TLS key and configuration and
 write access to its state directory. `serve` runs a controller tick every
 `tick_interval` seconds while accepting connector requests.
 
+## Dashboard access and click-to-fix
+
+The controller serves the UI at its HTTPS root URL, such as
+`https://controller.example:8443/`. Static UI assets contain no server findings
+or credentials. Dashboard data and remediation actions require a dedicated
+operator token, distinct from every connector token.
+
+Set `dashboard.token_env` to `REMEDIATOR_DASHBOARD_TOKEN` in controller JSON and
+provision a random token of at least 32 characters in the protected
+`controller.env` file under that name. Enter it in the dashboard login form.
+The token stays in browser tab memory. Use **Lock workspace** to clear it.
+This pilot uses one operator credential. Per-user identity, roles, and token
+revocation require an identity integration before a shared multi-user deployment.
+
+Set `automatic_remediation` to `false` for manual click-to-fix operation, as in
+the updated example. The controller continues synchronizing and verifying jobs.
+Choosing a finding runs a fresh Wazuh query, vendor matching, package candidate
+checks, model selection when configured, and the same deduplicated job queue.
+The browser cannot supply a target, patch version, or execution command.
+Set `automatic_remediation` to `true` for the automatic remediation loop.
+
+The UI displays all normalized Debian-package findings on configured servers,
+including packages outside the execution allowlist. Those findings remain
+visible with a policy-review status, and their remediation is blocked. A source
+outage leaves the last known inventory visible with a stale-source warning.
+
+For an isolated local demonstration, run `python -m remediator ui-demo`.
+Its sample advisory records and package versions are explicitly simulated.
+This mode binds to loopback, uses a temporary database, and runs no local
+package installation or managed-server connections.
+
 ## Endpoint preparation
 
 Supported endpoints need Python 3.12, APT/dpkg, systemd, and `needrestart`.

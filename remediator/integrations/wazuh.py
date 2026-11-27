@@ -120,14 +120,14 @@ class WazuhClient:
                 if host_os.get("type") and host_os["type"] != "linux":
                     continue
                 source_package = source_name(package_data.get("source"), name.split(":")[0])
-                if name not in target["allowed_packages"]:
-                    continue
                 key = (target["id"], identifier, name, installed)
                 stable_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()
                 result[key] = {
                     "id": stable_id, "target_id": target["id"], "cve": identifier,
                     "package": name, "installed_version": installed,
                     "source_package": source_package, "observed_at": now,
+                    "severity": str(vuln.get("severity", "Unknown"))[:32],
+                    "description": str(vuln.get("description", ""))[:4000],
                 }
             except (KeyError, TypeError) as exc:
                 raise ValueError("malformed Wazuh vulnerability record") from exc

@@ -1,0 +1,518 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+})[character]);
+const state = {
+  data: null,
+  token: "",
+  page: "vulnerabilities",
+  selected: new Set(),
+  filters: {
+    search: "",
+    severity: "all",
+    asset: "all",
+    status: "all"
+  },
+  pageNumber: 1,
+  pageSize: 10,
+  busy: false,
+  drawer: null,
+  returnFocus: null,
+};
+const pages = {
+  overview: ["Overview", "A clear picture of your security posture."],
+  vulnerabilities: ["Vulnerabilities", "Find what matters. Fix with confidence."],
+  assets: ["Assets", "Your servers, their exposure, and the policies that protect them."],
+  remediations: ["Remediations", "Every fix, from first check to verified outcome."],
+  activity: ["Activity log", "A traceable record of your remediation workflow."],
+  settings: ["Settings", "The connections and guardrails behind every fix."],
+};
+const jobStates = {
+  pending: ["Queued", "status-queued"],
+  leased: ["Patching", "status-running"],
+  verifying: ["Verifying", "status-running"],
+  succeeded: ["Verified", "status-ready"],
+  failed: ["Failed", "status-failed"],
+  reconciliation_required: ["Needs review", "status-failed"],
+};
+let toastTimer;
+let refreshInProgress = false;
+
+function relative(timestamp) {
+  if (!timestamp) return "Never";
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - timestamp));
+  if (seconds < 60) return "Just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function date(timestamp) {
+  return timestamp ? new Date(timestamp * 1000).toLocaleString() : "Awaiting inventory";
+}
+
+function severityBadge(severity) {
+  const known = ["Critical", "High", "Medium", "Low"].includes(severity) ? severity : "Unknown";
+  return `<span class="severity ${known.toLowerCase()}">${known}</span>`;
+}
+
+function jobBadge(jobState) {
+  const [label, style] = jobStates[jobState] || ["Detected", "status-muted"];
+  return `<span class="state-badge ${style}">${label}</span>`;
+}
+
+function findingBadge(finding) {
+  if (["pending", "leased", "verifying", "failed", "reconciliation_required"].includes(finding.job_state)) {
+    return jobBadge(finding.job_state);
+  }
+  if (finding.can_fix) return '<span class="state-badge status-ready">Ready for checks</span>';
+  return '<span class="state-badge status-muted">Needs review</span>';
+}
+
+function toast(message) {
+  clearTimeout(toastTimer);
+  $("#toast").textContent = message;
+  $("#toast").hidden = false;
+  toastTimer = setTimeout(() => {
+    $("#toast").hidden = true;
+  }, 6000);
+}
+
+async function api(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...options.headers
+  };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "omit",
+    cache: "no-store"
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) {
+      state.token = "";
+      $("#auth-overlay").hidden = false;
+      $("#access-token").focus();
+    }
+    throw new Error(body.error || "The request could not be completed.");
+  }
+  return body;
+}
+
+async function refresh() {
+  if (refreshInProgress) return;
+  refreshInProgress = true;
+  try {
+    state.data = await api("/api/dashboard");
+    $("#auth-overlay").hidden = true;
+    $("#auth-error").textContent = "";
+    const activeIds = new Set(state.data.findings.filter((item) => item.can_fix).map((item) => item.id));
+    state.selected.forEach((id) => {
+      if (!activeIds.has(id)) state.selected.delete(id);
+    });
+    paint();
+  } catch (error) {
+    if (!state.data) {
+      $("#auth-overlay").hidden = false;
+      $("#auth-error").textContent = error.message;
+    } else {
+      $("#source-error").textContent = error.message;
+      $("#source-error").hidden = false;
+      $("#source-status").textContent = "Connection interrupted";
+      $("#source-dot").classList.add("warning");
+    }
+  } finally {
+    refreshInProgress = false;
+  }
+}
+
+function stats() {
+  const {
+    findings,
+    jobs,
+    assets
+  } = state.data;
+  const cards = [
+    ["Open vulnerabilities", findings.length, `${findings.filter((item) => item.can_fix).length} ready for preflight checks`, "◈", ""],
+    ["Critical findings", findings.filter((item) => item.severity === "Critical").length, "Prioritize your highest-risk exposure", "!", "critical-number"],
+    ["Affected assets", assets.filter((item) => item.vulnerabilities).length, `${assets.length} servers in this workspace`, "▤", ""],
+    ["Verified fixes", jobs.filter((item) => item.state === "succeeded").length, `${jobs.filter((item) => ["pending", "leased", "verifying"].includes(item.state)).length} remediation jobs in progress`, "✓", ""],
+  ];
+  return `<section class="stats" aria-label="Workspace summary">${cards.map(([label, number, note, icon, style]) => `
+    <article class="stat"><div class="stat-label">${label}<span class="stat-icon" aria-hidden="true">${icon}</span></div>
+      <div class="stat-number count-text ${style}">${number}</div><div class="stat-note">${note}</div></article>`).join("")}</section>`;
+}
+
+function empty(title, message) {
+  return `<div class="empty"><div class="empty-icon" aria-hidden="true">◇</div><h3>${escapeHTML(title)}</h3><p>${escapeHTML(message)}</p></div>`;
+}
+
+function paint() {
+  if (!state.data) return;
+  const focused = document.activeElement;
+  const focusId = focused?.id;
+  const cursor = focused instanceof HTMLInputElement && focused.type === "search" ? focused.selectionStart : null;
+  const tableScroll = $(".table-wrap")?.scrollLeft || 0;
+  const [title, description] = pages[state.page];
+  document.title = `${title} · Remediator`;
+  $("#page-title").textContent = title;
+  $("#page-description").textContent = description;
+  $("#breadcrumb-page").textContent = title;
+  document.querySelectorAll("nav [data-page]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.page === state.page);
+    if (button.dataset.page === state.page) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  $("#nav-count").textContent = state.data.findings.length;
+  $("#demo-banner").hidden = !state.data.demo;
+  $("#workspace-name").textContent = state.data.demo ? "Demo workspace" : "Security workspace";
+  $("#engine-label").textContent = state.data.halted ? "Dispatch paused" : state.data.automatic ? "Automation enabled" : "Click-to-fix enabled";
+  $("#engine-caption").textContent = state.data.halted ? "Review remediation history" : "Policy checks protect every fix";
+  $("#engine-dot").classList.toggle("warning", state.data.halted);
+  $("#source-status").textContent = state.data.sync.error ? "Source unavailable" : state.data.sync.last_success ? "Wazuh synchronized" : "Awaiting Wazuh";
+  $("#source-dot").classList.toggle("warning", Boolean(state.data.sync.error || !state.data.sync.last_success));
+  $("#source-error").hidden = !state.data.sync.error && !state.data.halted;
+  $("#source-error").textContent = state.data.sync.error || "Fleet dispatch is paused after a failed or interrupted job. Review the recorded outcome before continuing.";
+  $("#last-synced").textContent = `Last synchronized ${relative(state.data.sync.last_success)}`;
+  $("#fix-selected").hidden = state.page !== "vulnerabilities";
+  $("#history-button").hidden = state.page === "remediations";
+  const content = $("#content");
+  if (state.page === "vulnerabilities") {
+    content.innerHTML = vulnerabilityPage();
+    attachFilters();
+    renderRows();
+  } else if (state.page === "overview") content.innerHTML = overviewPage();
+  else if (state.page === "assets") content.innerHTML = assetsPage();
+  else if (state.page === "remediations") content.innerHTML = remediationsPage();
+  else if (state.page === "activity") content.innerHTML = activityPage();
+  else content.innerHTML = settingsPage();
+  updateSelection();
+  if (state.drawer) renderDrawer();
+  if (focusId && document.getElementById(focusId)) {
+    const element = document.getElementById(focusId);
+    element.focus({
+      preventScroll: true
+    });
+    if (cursor !== null) element.setSelectionRange(cursor, cursor);
+  }
+  if ($(".table-wrap")) $(".table-wrap").scrollLeft = tableScroll;
+}
+
+function vulnerabilityPage() {
+  const f = state.filters;
+  return `${stats()}
+    <section class="panel"><div class="panel-title"><div><h2>All vulnerabilities <span class="title-count">${state.data.findings.length} findings</span></h2><p>Detected across your connected servers</p></div><button class="subtle-action" data-action="export">Export CSV</button></div>
+    <div class="filters"><label class="search"><span aria-hidden="true">⌕</span><input id="finding-search" type="search" aria-label="Search vulnerabilities" placeholder="Search CVE, package, or asset…" value="${escapeHTML(f.search)}"></label>
+      <label class="select-wrap"><select id="severity-filter" aria-label="Filter severity">${["all", "Critical", "High", "Medium", "Low", "Unknown"].map((item) => `<option value="${item}" ${f.severity === item ? "selected" : ""}>${item === "all" ? "All severities" : item}</option>`).join("")}</select></label>
+      <label class="select-wrap"><select id="asset-filter" aria-label="Filter asset"><option value="all">All assets</option>${state.data.assets.map((asset) => `<option value="${escapeHTML(asset.id)}" ${f.asset === asset.id ? "selected" : ""}>${escapeHTML(asset.id)}</option>`).join("")}</select></label>
+      <label class="select-wrap"><select id="status-filter" aria-label="Filter status">${[["all", "All statuses"], ["ready", "Ready for checks"], ["active", "In progress"], ["review", "Needs review"]].map(([value, label]) => `<option value="${value}" ${f.status === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><span class="filter-label">Updated from Wazuh</span></div>
+    <div class="table-wrap"><table class="vuln-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select eligible findings on this page"></th><th>Severity</th><th>Vulnerability</th><th>Affected package</th><th>Asset</th><th>Status</th><th>Action</th></tr></thead><tbody id="finding-rows"></tbody></table><div id="finding-empty" hidden></div></div>
+    <div class="table-footer"><span id="finding-count"></span><div class="pagination" id="pagination"></div></div></section>
+    <div class="flow-note"><span class="flow-icon" aria-hidden="true">✧</span><span><strong>Every fix follows the same guardrails.</strong> Vendor matching, repository validation, restricted execution, and fresh Wazuh verification.</span></div>`;
+}
+
+function filteredFindings() {
+  const f = state.filters;
+  const query = f.search.toLowerCase().trim();
+  return state.data.findings.filter((item) => {
+    const text = `${item.cve} ${item.package} ${item.target_id} ${item.description || ""}`.toLowerCase();
+    const active = ["pending", "leased", "verifying"].includes(item.job_state);
+    return (!query || text.includes(query)) && (f.severity === "all" || item.severity === f.severity) &&
+      (f.asset === "all" || item.target_id === f.asset) &&
+      (f.status === "all" || (f.status === "ready" && item.can_fix) || (f.status === "active" && active) || (f.status === "review" && !item.can_fix && !active));
+  });
+}
+
+function renderRows() {
+  const findings = filteredFindings();
+  const totalPages = Math.max(1, Math.ceil(findings.length / state.pageSize));
+  state.pageNumber = Math.min(state.pageNumber, totalPages);
+  const start = (state.pageNumber - 1) * state.pageSize;
+  const visible = findings.slice(start, start + state.pageSize);
+  $("#finding-rows").innerHTML = visible.map((item) => `<tr class="${state.selected.has(item.id) ? "selected" : ""}">
+    <td><input type="checkbox" data-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.cve)} on ${escapeHTML(item.target_id)}" ${state.selected.has(item.id) ? "checked" : ""} ${!item.can_fix || state.busy ? "disabled" : ""}></td>
+    <td>${severityBadge(item.severity)}</td><td><button class="cve-link" data-finding="${escapeHTML(item.id)}">${escapeHTML(item.cve)}</button><div class="cell-sub">${escapeHTML(item.description || `${item.package} security vulnerability`)}</div></td>
+    <td><span class="package-name">${escapeHTML(item.package)}</span><div class="cell-sub">${escapeHTML(item.installed_version)}</div></td>
+    <td><span class="asset-link">${escapeHTML(item.target_id)}</span><div class="cell-sub">${escapeHTML(item.os)} ${escapeHTML(item.os_version)}</div></td>
+    <td>${findingBadge(item)}</td><td><button class="row-action" data-finding="${escapeHTML(item.id)}">${item.can_fix ? "Review & fix" : "View details"}</button></td></tr>`).join("");
+  $("#finding-empty").hidden = findings.length > 0;
+  $("#finding-empty").innerHTML = empty(state.data.findings.length ? "No matching findings" : "Your workspace is clear", state.data.findings.length ? "Try another search or adjust your filters." : state.data.sync.last_success ? "No active vulnerabilities were returned by the latest Wazuh inventory query." : "Findings will appear when the controller synchronizes with Wazuh.");
+  $("#finding-count").textContent = `Showing ${findings.length ? start + 1 : 0}–${Math.min(start + state.pageSize, findings.length)} of ${findings.length} findings`;
+  const pageNumbers = Array.from({length: totalPages}, (_, index) => index + 1)
+    .filter((number) => number === 1 || number === totalPages || Math.abs(number - state.pageNumber) <= 1);
+  const pageButtons = pageNumbers.map((number) => {
+    const current = number === state.pageNumber;
+    return `<button data-pagination="${number}" class="${current ? "current" : ""}" aria-label="Page ${number}" ${current ? 'aria-current="page"' : ""}>${number}</button>`;
+  }).join("");
+  $("#pagination").innerHTML = `
+    <button data-pagination="${state.pageNumber - 1}" ${state.pageNumber === 1 ? "disabled" : ""}>Previous</button>
+    ${pageButtons}
+    <button data-pagination="${state.pageNumber + 1}" ${state.pageNumber === totalPages ? "disabled" : ""}>Next</button>`;
+  const eligible = visible.filter((item) => item.can_fix);
+  $("#select-all").checked = eligible.length > 0 && eligible.every((item) => state.selected.has(item.id));
+  $("#select-all").disabled = !eligible.length || state.busy;
+  updateSelection();
+}
+
+function attachFilters() {
+  $("#finding-search").addEventListener("input", (event) => { state.filters.search = event.target.value; state.pageNumber = 1; renderRows(); });
+  for (const [id, key] of [["severity-filter", "severity"], ["asset-filter", "asset"], ["status-filter", "status"]]) {
+    document.getElementById(id).addEventListener("change", (event) => { state.filters[key] = event.target.value; state.pageNumber = 1; renderRows(); });
+  }
+  $("#select-all").addEventListener("change", (event) => {
+    filteredFindings().slice((state.pageNumber - 1) * state.pageSize, state.pageNumber * state.pageSize).filter((item) => item.can_fix).forEach((item) => {
+      if (event.target.checked) state.selected.add(item.id); else state.selected.delete(item.id);
+    });
+    renderRows();
+  });
+}
+
+function updateSelection() {
+  $("#fix-selected").disabled = !state.selected.size || state.busy || state.data?.halted;
+  $("#fix-selected-label").textContent = state.busy ? "Validating fixes…"
+    : state.selected.size ? `Fix selected (${state.selected.size})` : "Fix selected";
+}
+
+function overviewPage() {
+  const counts = ["Critical", "High", "Medium", "Low", "Unknown"].map((severity) =>
+    [severity, state.data.findings.filter((item) => item.severity === severity).length]);
+  const maximum = Math.max(1, ...counts.map((item) => item[1]));
+  const bars = counts.map(([severity, count]) => `
+    <div class="severity-bar-row"><span>${severity}</span>
+      <progress class="severity-progress" max="${maximum}" value="${count}" aria-label="${severity} findings"></progress>
+      <strong>${count}</strong></div>`).join("");
+  const priorities = state.data.findings.slice(0, 4).map((item) => `
+    <li>${severityBadge(item.severity)}<div><strong>${escapeHTML(item.cve)}</strong>
+      <small>${escapeHTML(item.package)} · ${escapeHTML(item.target_id)}</small></div>
+      <button class="button secondary" data-finding="${escapeHTML(item.id)}">Review</button></li>`).join("");
+  const mode = state.data.automatic ? "Automatic remediation is enabled." : "Your workspace is in click-to-fix mode.";
+  const explanation = state.data.automatic ? "Eligible findings are queued by the controller."
+    : "Choose a finding to start its validated remediation workflow.";
+  return `${stats()}<div class="overview-grid">
+    <section class="panel"><div class="panel-title"><div><h2>Exposure by severity</h2>
+      <p>Current active findings from Wazuh</p></div></div><div class="panel-body">${bars}</div></section>
+    <section class="panel"><div class="panel-title"><div><h2>Priority queue</h2><p>Highest-severity findings first</p></div></div>
+      <div class="panel-body"><ul class="priority-list">${priorities || empty("No active exposure", "Your latest inventory contains no active findings.")}</ul></div></section></div>
+    <div class="flow-note"><span class="flow-icon" aria-hidden="true">◇</span>
+      <span><strong>${mode}</strong> ${explanation} Jobs run one server at a time.</span></div>`;
+}
+
+function assetsPage() {
+  const cards = state.data.assets.map((asset) => `
+    <article class="asset-card"><div class="asset-card-top"><span class="server-symbol" aria-hidden="true">▤</span>
+      <span class="state-badge ${asset.online ? "status-ready" : "status-muted"}">${asset.online ? "Connected" : "Awaiting connector"}</span></div>
+      <h3>${escapeHTML(asset.id)}</h3><span class="asset-meta">${escapeHTML(asset.os)} ${escapeHTML(asset.os_version)} · ${escapeHTML(asset.arch)}</span>
+      <dl><div><dt>Active vulnerabilities</dt><dd>${asset.vulnerabilities}</dd></div>
+        <div><dt>Last inventory</dt><dd>${relative(asset.last_seen)}</dd></div>
+        <div><dt>Approved packages</dt><dd>${asset.allowed_packages.length}</dd></div></dl>
+      <button class="button secondary" data-asset="${escapeHTML(asset.id)}">View vulnerabilities</button></article>`).join("");
+  return `${stats()}<div class="asset-grid">${cards}</div>`;
+}
+
+function remediationsPage() {
+  const jobs = state.data.jobs;
+  return `${stats()}<section class="panel"><div class="panel-title"><div><h2>Remediation history <span class="title-count">${jobs.length} jobs</span></h2><p>Installation and independent verification are tracked separately</p></div></div>${jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Vulnerability</th><th>Package update</th><th>Asset</th><th>Status</th><th>Last update</th><th>Details</th></tr></thead><tbody>${jobs.map((job) => `<tr><td><button class="cve-link" data-job="${escapeHTML(job.id)}">${escapeHTML(job.cve)}</button><div class="cell-sub">${escapeHTML(job.id.slice(0, 8))}</div></td><td>${escapeHTML(job.package)}<div class="cell-sub">${escapeHTML(job.from_version)} → ${escapeHTML(job.to_version)}</div></td><td><span class="asset-link">${escapeHTML(job.target_id)}</span></td><td>${jobBadge(job.state)}</td><td>${relative(job.updated_at)}</td><td><button class="row-action" data-job="${escapeHTML(job.id)}">Inspect job</button></td></tr>`).join("")}</tbody></table></div>` : empty("No remediation jobs yet", "Open a vulnerability and choose Fix vulnerability to start a job.")}</section>`;
+}
+
+function activityPage() {
+  return `<section class="panel"><div class="panel-title"><div><h2>Workspace activity</h2><p>Execution events recorded in your local audit history</p></div><span class="title-count">${state.data.activity.length} events</span></div><div class="activity-list">${state.data.activity.map((event) => `<article class="activity-item"><span class="event-icon" aria-hidden="true">${event.state === "succeeded" ? "✓" : "◇"}</span><div class="activity-text"><strong>${escapeHTML(event.target_id)}</strong><span class="event-state">${jobBadge(event.state)}</span><p>${escapeHTML(event.detail)}</p><small>Job ${escapeHTML(event.job_id.slice(0, 8))}</small></div><time datetime="${new Date(event.created_at * 1000).toISOString()}" title="${escapeHTML(date(event.created_at))}">${relative(event.created_at)}</time></article>`).join("") || empty("Activity starts with your first fix", "Job creation, execution, and verification events will appear here.")}</div></section>`;
+}
+
+function settingsPage() {
+  const config = state.data.settings;
+  const row = (label, value) => `<div class="setting-row"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`;
+  return `<div class="settings-grid"><section class="panel"><div class="panel-title"><h2>Workspace connections</h2></div><div class="panel-body">${row("Vulnerability source", "Wazuh Indexer")}${row("Last successful sync", date(state.data.sync.last_success))}${row("Procedure selection", config.selection)}${row("Model", config.model || "No model configured")}${row("Operator access", state.data.demo ? "Isolated local demo" : "Dedicated access token")}</div></section>
+    <section class="panel"><div class="panel-title"><h2>Remediation guardrails</h2></div><div class="panel-body">${row("Execution mode", state.data.automatic ? "Automatic" : "Click to fix")}${row("Fleet concurrency", "One active job")}${row("Controller interval", `${config.tick_interval} seconds`)}${row("Job lease", `${config.lease_seconds} seconds`)}${row("Verification deadline", `${Math.round(config.verification_timeout / 3600)} hours`)}${row("Reboots", "Application-specific recovery required")}</div></section></div>
+    <section class="panel wide-panel"><div class="panel-title"><div><h2>Server package policies</h2><p>Package and repository allowlists are configured on the controller and local helper</p></div></div><div class="panel-body">${state.data.assets.map((asset) => `<div class="setting-row"><span>${escapeHTML(asset.id)}</span><div>${asset.allowed_packages.map((name) => `<span class="policy-chip">${escapeHTML(name)}</span>`).join("")}<div class="cell-sub">Origins: ${asset.allowed_origins.map(escapeHTML).join(", ")}</div></div></div>`).join("")}</div></section><div class="flow-note"><span class="flow-icon" aria-hidden="true">⚙</span><span>Workspace policies are managed in your controller and root-owned helper configuration. Changes take effect when those services restart.</span></div>`;
+}
+
+function openDrawer(kind, id) {
+  state.returnFocus = document.activeElement;
+  state.drawer = {
+    kind,
+    id
+  };
+  $("#drawer-backdrop").hidden = false;
+  $("#drawer").hidden = false;
+  document.body.style.overflow = "hidden";
+  renderDrawer();
+  $("#close-drawer").focus();
+}
+
+function closeDrawer() {
+  state.drawer = null;
+  $("#drawer").hidden = true;
+  $("#drawer-backdrop").hidden = true;
+  document.body.style.overflow = "";
+  if (state.returnFocus?.isConnected) state.returnFocus.focus();
+}
+
+function renderDrawer() {
+  const selection = state.drawer;
+  const finding = selection.kind === "finding" ? state.data.findings.find((item) => item.id === selection.id) : null;
+  const job = selection.kind === "job" ? state.data.jobs.find((item) => item.id === selection.id) : state.data.jobs.find((item) => item.finding_id === selection.id);
+  if (!finding && !job) {
+    $("#drawer-content").innerHTML = empty("Finding is no longer active", "Refresh your workspace to see the latest verified state.");
+    return;
+  }
+  const item = finding || job;
+  const active = job && ["pending", "leased", "verifying"].includes(job.state);
+  const fields = [
+    ["Asset", item.target_id],
+    ["Package", item.package],
+    ["Installed version", finding?.installed_version || job?.from_version],
+    ["Repository candidate", finding?.candidate_version || job?.to_version || "Awaiting inventory"]
+  ];
+  $("#drawer-content").innerHTML = `${finding ? severityBadge(finding.severity) : jobBadge(job.state)}<h2 id="drawer-title">${escapeHTML(item.cve)}</h2><p class="detail-description">${escapeHTML(finding?.description || job?.result?.detail || "A package vulnerability detected in the server inventory.")}</p>
+    <section class="detail-section"><h3>Affected software</h3><dl class="detail-grid">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHTML(value || "Unavailable")}</dd></div>`).join("")}</dl></section>
+    <section class="detail-section"><h3>Remediation plan</h3><div class="version-box"><p><span>Procedure</span><strong>Validated package update</strong></p><p><span>Package source</span><strong>${escapeHTML(finding?.source_package || item.package)}</strong></p><p><span>Trust boundary</span><strong>${escapeHTML(finding?.repository_origin || "Local repository policy")}</strong></p></div><ul class="steps"><li>Match the exact vendor advisory and fixed version</li><li>Recheck the server and simulate package changes</li><li>Install through the restricted local helper</li><li>Check runtime health and verify with Wazuh</li></ul></section>
+    ${job ? `<section class="detail-section"><h3>Job progress</h3>${jobBadge(job.state)}<div class="job-progress">${[0, 1, 2, 3].map((index) => `<span class="${job.state === "succeeded" ? "finished" : index <= ({ pending: 0, leased: 1, verifying: 2 }[job.state] ?? -1) ? "done" : ""}"></span>`).join("")}</div><p class="detail-notice">${escapeHTML(job.result?.detail || "The job is waiting for an authenticated server connector.")}</p></section>` : ""}
+    <a class="drawer-link" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(item.cve)}" target="_blank" rel="noopener noreferrer">View CVE reference</a>
+    ${finding && !active ? `<button class="button primary drawer-action" data-fix="${escapeHTML(finding.id)}" ${!finding.can_fix || state.busy ? "disabled" : ""}>${state.busy ? "Validating…" : "Fix vulnerability"}</button><p class="detail-notice">${escapeHTML(finding.reason)}</p>` : `<button class="button secondary drawer-action" data-action="view-remediations">View remediation history</button>`}`;
+}
+
+async function queueFixes(ids) {
+  if (state.busy || !ids.length) return;
+  state.busy = true;
+  paint();
+  const jobs = new Set();
+  let failures = 0;
+  let lastError = "";
+  for (const id of ids) {
+    try {
+      const result = await api("/api/remediate", {
+        method: "POST",
+        body: JSON.stringify({
+          finding_id: id
+        })
+      });
+      jobs.add(result.job.id);
+      state.selected.delete(id);
+    } catch (error) {
+      failures += 1;
+      lastError = error.message;
+    }
+  }
+  state.busy = false;
+  await refresh();
+  if (failures && !jobs.size) toast(lastError);
+  else toast(`${jobs.size} remediation ${jobs.size === 1 ? "job" : "jobs"} queued.${failures ? ` ${failures} findings need review.` : " Follow progress in Remediations."}`);
+}
+
+function exportCSV() {
+  const rows = [
+    ["CVE", "Severity", "Package", "Installed version", "Asset", "Status"], ...filteredFindings().map((item) => [item.cve, item.severity, item.package, item.installed_version, item.target_id, item.job_state || "detected"])
+  ];
+  const cell = (value) => {
+    let text = String(value ?? "");
+    if (/^[=+\-@]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  const blob = new Blob([rows.map((row) => row.map(cell).join(",")).join("\r\n")], {
+    type: "text/csv;charset=utf-8"
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "remediator-vulnerabilities.csv";
+  link.click();
+  URL.revokeObjectURL(url);
+  toast(`Exported ${rows.length - 1} findings.`);
+}
+
+function navigate(page) {
+  if (!pages[page]) page = "vulnerabilities";
+  state.page = page;
+  location.hash = page;
+  closeDrawer();
+  paint();
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button || button.disabled) return;
+  if (button.dataset.page) navigate(button.dataset.page);
+  if (button.dataset.finding) openDrawer("finding", button.dataset.finding);
+  if (button.dataset.job) openDrawer("job", button.dataset.job);
+  if (button.dataset.fix) queueFixes([button.dataset.fix]);
+  if (button.dataset.pagination) {
+    state.pageNumber = Number(button.dataset.pagination);
+    renderRows();
+  }
+  if (button.dataset.asset) {
+    state.filters.asset = button.dataset.asset;
+    state.pageNumber = 1;
+    navigate("vulnerabilities");
+  }
+  if (button.dataset.action === "export") exportCSV();
+  if (button.dataset.action === "view-remediations") navigate("remediations");
+});
+document.addEventListener("change", (event) => {
+  const id = event.target.dataset.select;
+  if (!id) return;
+  if (event.target.checked) state.selected.add(id);
+  else state.selected.delete(id);
+  renderRows();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.drawer) closeDrawer();
+  const container = !$("#auth-overlay").hidden ? $("#auth-overlay") : state.drawer ? $("#drawer") : null;
+  if (event.key === "Tab" && container) {
+    const elements = [...container.querySelectorAll("button:not(:disabled), input, a[href]")].filter((item) => !item.hidden);
+    const first = elements[0];
+    const last = elements[elements.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+$("#close-drawer").addEventListener("click", closeDrawer);
+$("#drawer-backdrop").addEventListener("click", closeDrawer);
+$("#history-button").addEventListener("click", () => navigate("remediations"));
+$("#refresh-button").addEventListener("click", refresh);
+$("#fix-selected").addEventListener("click", () => queueFixes([...state.selected]));
+$("#lock-button").addEventListener("click", () => {
+  if (state.data?.demo) {
+    toast("This is an isolated demo workspace. Live workspaces require an operator token.");
+    return;
+  }
+  state.token = "";
+  state.data = null;
+  state.selected.clear();
+  closeDrawer();
+  $("#content").innerHTML = "";
+  $("#auth-overlay").hidden = false;
+  $("#access-token").focus();
+});
+$("#auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  state.token = $("#access-token").value;
+  $("#access-token").value = "";
+  await refresh();
+});
+window.addEventListener("hashchange", () => {
+  const page = location.hash.slice(1);
+  if (pages[page] && state.page !== page) {
+    state.page = page;
+    closeDrawer();
+    paint();
+  }
+});
+state.page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "vulnerabilities";
+refresh();
+setInterval(() => {
+  if (state.data && document.visibilityState === "visible") refresh();
+}, 3000);

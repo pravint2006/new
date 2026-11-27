@@ -18,6 +18,9 @@ dev = ["ruff>=0.9,<1"]
 [tool.setuptools.packages.find]
 include = ["remediator*"]
 
+[tool.setuptools.package-data]
+"remediator.app" = ["web/*.html", "web/*.css", "web/*.js"]
+
 [tool.ruff]
 target-version = "py312"
 

@@ -119,6 +119,15 @@ def validate_config(config):
     _positive(config, "lease_seconds", 1200, 1, 3600)
     _positive(config, "tick_interval", 30, 1, 3600)
     _positive(config, "verification_timeout", 86400, 30, 604800)
+    if type(config.get("automatic_remediation", True)) is not bool:
+        raise ValueError("automatic_remediation must be true or false")
+    dashboard = config.get("dashboard", {})
+    if not isinstance(dashboard, dict):
+        raise ValueError("Invalid dashboard configuration")
+    if "demo" in dashboard:
+        raise ValueError("Demo dashboard mode is only available through ui-demo")
+    if dashboard.get("token_env"):
+        _env_name(dashboard["token_env"])
     return config
 
 

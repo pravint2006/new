@@ -113,7 +113,7 @@ opened. Every branch passed its own test and lint checks before handoff.
 
 ## Final verification
 
-- 114 tests pass on the consolidated implementation, including adversarial inputs,
+- 128 tests pass on the consolidated implementation, including adversarial inputs,
   transactional deduplication, concurrent leases, crash/replay recovery,
   authenticated transport, patch matching, and post-install verification.
 - Ruff E4/E7/E9/F, Python compilation, shell syntax, example configuration,
@@ -147,3 +147,20 @@ a single-file dist/remediator.pyz distribution containing application code.
 Tests require the actual merged modules and execute both source and archive
 entry points. Clean, fully merged temporary worktrees were removed after
 verification, with all five sprint branches and handoffs preserved in Git.
+
+## Operator web dashboard
+
+The controller now serves six responsive views covering overview, findings,
+assets, remediation history, activity, and read-only settings. An authenticated
+operator can inspect a finding and queue it through the existing patch workflow,
+including selecting several findings together. A distinct operator token is
+required for live data and actions. Source failures retain cached findings with
+an explicit warning and disable preflight eligibility.
+
+Validation includes 128 Python tests, browser checks at desktop and 390px mobile
+widths, severity filtering, search, CSV export, drawer keyboard handling, a
+single simulated repair reaching verified, two queued fixes reaching verified,
+operator login and memory-only credentials, and escaped untrusted descriptions.
+Both wheel and single-file archive serve the UI outside the checkout. CI also
+checks JavaScript syntax. Live Wazuh and actual server repair validation remain
+as documented in the environment-validation section.

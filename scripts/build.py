@@ -16,9 +16,12 @@ def build(output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="remediator-build-") as directory:
         staging = Path(directory)
-        # Only application Python sources enter the archive. Configuration,
+        # Application sources and UI assets enter the archive. Configuration,
         # credentials, runtime databases, tests and Git history stay external.
-        for source in sorted(package.rglob("*.py")):
+        sources = list(package.rglob("*.py"))
+        sources.extend(source for source in (package / "app" / "web").glob("*")
+                       if source.suffix in {".html", ".css", ".js"})
+        for source in sorted(sources):
             if source.is_symlink():
                 raise ValueError("Application source must be a regular file")
             target = staging / "remediator" / source.relative_to(package)

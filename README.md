@@ -12,6 +12,43 @@ One job runs across the fleet at a time. Eligible jobs run without per-patch
 approval. An AI model can select the validated update procedure through Ollama.
 With `ai: {}`, procedure selection is deterministic and makes no model call.
 
+## Web dashboard
+
+The application includes a responsive security workspace with overview,
+searchable vulnerabilities, server assets, remediation history, activity, and
+configuration views. Open a finding to review its package, server, candidate
+version, and validation steps. Choose **Fix vulnerability** to queue the real
+policy-checked remediation workflow. Eligible findings can also be selected
+and queued together. Installation and Wazuh verification appear as separate
+job stages.
+
+Explore a local workspace with sample findings and simulated fixes.
+
+```sh
+python3 -m remediator ui-demo
+```
+
+Open `http://127.0.0.1:8765`. The demo stores its state in a temporary directory
+and uses the actual controller, job store, policy checks, and verification flow
+with simulated external systems. The single-file bundle supports the same command.
+
+```sh
+python3 dist/remediator.pyz ui-demo
+```
+
+For live operation, the dashboard is served at `/` by the controller's existing
+HTTPS service. Add a dedicated operator credential through
+`dashboard.token_env` and set that environment variable in the controller's
+protected service environment. Sign in through the dashboard. Connector tokens
+cannot grant operator access. Browser credentials stay in the current tab's
+memory and are requested again after a reload.
+
+The supplied controller example sets `automatic_remediation` to `false` for
+click-to-fix operation. Set it to `true` to keep automatic patching enabled
+alongside the dashboard. Existing configurations default to automatic operation.
+Settings display the configured policies. Changes are made in protected JSON
+configuration and applied on service restart.
+
 ## Run the controlled demonstration
 
 On a Linux host with Python 3.12, `dpkg`, and `openssl` available, run from the
@@ -45,7 +82,7 @@ python3 /opt/remediator/remediator.pyz serve --config /etc/remediator/controller
 python3 /opt/remediator/remediator.pyz connector --config /etc/remediator/endpoint.json
 ```
 
-The archive contains application Python code. All roles, including `helper`,
+The archive contains application code and dashboard assets. All roles, including `helper`,
 are available through this file. The installed package offers the same commands.
 
 ## Install and verify
@@ -106,6 +143,7 @@ All roles use the same installed command and package.
 
 | Command | Purpose |
 | --- | --- |
+| `remediator ui-demo` | Open the interactive local dashboard with simulated repairs |
 | `remediator demo` | Exercise a complete simulated repair over HTTPS |
 | `remediator serve --config FILE` | Run automatic planning, dispatch, and verification |
 | `remediator connector --config FILE` | Connect one managed server to the controller |

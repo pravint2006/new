@@ -46,14 +46,22 @@ def main(argv=None):
     helper_parser.add_argument("--uid", required=True, type=int)
     helper_parser.add_argument("--gid", required=True, type=int)
     subparsers.add_parser("demo", help="Run a complete simulated repair over local HTTPS")
+    ui_parser = subparsers.add_parser("ui-demo", help="Explore the interactive dashboard with simulated fixes")
+    ui_parser.add_argument("--port", type=int, default=8765)
     for role_parser in [*role_parsers, connector_parser, helper_parser]:
         role_parser.add_argument("--config", default=argparse.SUPPRESS, help="Path to the role's JSON configuration")
     args = parser.parse_args(argv)
-    if args.command != "demo" and not args.config:
+    if args.command not in {"demo", "ui-demo"} and not args.config:
         parser.error(f"{args.command} requires --config FILE")
-    if args.command == "demo" and args.config:
+    if args.command in {"demo", "ui-demo"} and args.config:
         parser.error("demo uses its own temporary configuration")
     try:
+        if args.command == "ui-demo":
+            from .dashboard_demo import serve_demo
+            if not 0 <= args.port <= 65535:
+                raise ValueError("Invalid preview port")
+            serve_demo(args.port)
+            return 0
         if args.command == "demo":
             from .demo import run_demo
             print(json.dumps(run_demo(), indent=2))
@@ -105,7 +113,7 @@ def main(argv=None):
                 print(json.dumps(controller.tick()))
                 return 0
             from .server import make_server
-            server = make_server(config, store)
+            server = make_server(config, store, controller=controller)
             stopped = threading.Event()
 
             def work():

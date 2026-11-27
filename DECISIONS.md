@@ -59,3 +59,19 @@
 - Deliver a self-contained Python zipapp as dist/remediator.pyz so the user can
   copy and run one application file with the existing role and privilege model.
   The archive includes only Python application sources and uses no new runtime dependency.
+
+- Integrate a buildless HTML/CSS/JavaScript dashboard into the existing Python
+  HTTPS controller so UI actions reuse the established remediation boundaries.
+- Use a dedicated operator bearer token, held in tab memory, separate from node
+  credentials. The pilot has one operator identity and no multi-user role model.
+- Add manual mode as an optional boolean. Preserve automatic operation for
+  existing configurations and make the UI example explicitly click-to-fix.
+- Display detected Debian packages beyond the patch allowlist while retaining
+  allowlist enforcement in planning and local execution.
+- Keep dashboard snapshots in controller memory and reuse existing SQLite job
+  and event tables. Expose credential-free read models through the UI API.
+- Package static assets in both the wheel and the one-file Python archive.
+- Provide an isolated loopback ui-demo with real workflow state and simulated
+  external systems to make the full UI usable before live credentials exist.
+- Use Node only in CI to syntax-check the browser script. The application and
+  its static frontend require no Node installation or third-party Python runtime.

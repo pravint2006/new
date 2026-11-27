@@ -23,12 +23,22 @@
       "os": "ubuntu",
       "os_version": "24.04",
       "arch": "amd64",
-      "allowed_packages": ["curl"],
-      "allowed_origins": ["Ubuntu"],
-      "health_command": ["/usr/local/libexec/remediator-health"],
+      "allowed_packages": [
+        "curl"
+      ],
+      "allowed_origins": [
+        "Ubuntu"
+      ],
+      "health_command": [
+        "/usr/local/libexec/remediator-health"
+      ],
       "restart_services": [],
       "allow_reboot": false,
       "token_env": "UBUNTU_TEST_01_TOKEN"
     }
-  ]
+  ],
+  "dashboard": {
+    "token_env": "REMEDIATOR_DASHBOARD_TOKEN"
+  },
+  "automatic_remediation": false
 }

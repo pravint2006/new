@@ -133,6 +133,16 @@ class WazuhTests(unittest.TestCase):
         self.client._request = Mock(side_effect=[self.page([self.hit(), self.hit()], 2), {}])
         self.assertEqual(len(self.client.findings([self.target])), 1)
 
+    def test_read_inventory_includes_packages_outside_patch_allowlist(self):
+        target = dict(self.target, allowed_packages=["curl"])
+        hit = self.hit()
+        hit["_source"]["vulnerability"].update(severity="Critical", description="Vendor advisory description")
+        self.client._request = Mock(side_effect=[self.page([hit], 1), {}])
+        findings = self.client.findings([target])
+        self.assertEqual(findings[0]["package"], "libssl3")
+        self.assertEqual(findings[0]["severity"], "Critical")
+        self.assertEqual(findings[0]["description"], "Vendor advisory description")
+
     def test_unknown_and_ambiguous_targets_rejected(self):
         self.client._request = Mock(side_effect=[self.page([self.hit("999")], 1), {}])
         with self.assertRaises(ValueError):

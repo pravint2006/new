@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#5146e5">
+  <title>Vulnerabilities · Remediator</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <aside class="sidebar">
+    <a class="brand" href="#vulnerabilities"><span class="brand-mark" aria-hidden="true"></span>Remediator<span class="brand-dot">.</span></a>
+    <div class="workspace"><span class="workspace-icon" aria-hidden="true">W</span><div><strong id="workspace-name">Security workspace</strong><span>Vulnerability management</span></div></div>
+    <span class="nav-label">WORKSPACE</span>
+    <nav aria-label="Main navigation">
+      <button data-page="overview"><span class="nav-icon" aria-hidden="true">▦</span>Overview</button>
+      <button data-page="vulnerabilities" class="active"><span class="nav-icon" aria-hidden="true">◈</span>Vulnerabilities<span class="nav-count" id="nav-count">0</span></button>
+      <button data-page="assets"><span class="nav-icon" aria-hidden="true">▤</span>Assets</button>
+      <button data-page="remediations"><span class="nav-icon" aria-hidden="true">◇</span>Remediations</button>
+      <button data-page="activity"><span class="nav-icon" aria-hidden="true">≡</span>Activity log</button>
+      <button data-page="settings"><span class="nav-icon" aria-hidden="true">⚙</span>Settings</button>
+    </nav>
+    <div class="sidebar-bottom"><div class="engine-status"><span class="status-dot" id="engine-dot"></span><div><strong id="engine-label">Connecting to workspace</strong><span id="engine-caption">Checking source inventory</span></div></div><button class="operator" id="lock-button"><span class="avatar">SO</span><span><strong>Security operator</strong><small>Lock workspace</small></span><span aria-hidden="true">⌑</span></button></div>
+  </aside>
+  <div class="app-shell">
+    <header class="topbar"><div class="breadcrumb"><span>Workspace</span><span class="separator">/</span><strong id="breadcrumb-page">Vulnerabilities</strong></div><div class="topbar-actions"><span class="connection"><span class="status-dot" id="source-dot"></span><span id="source-status">Connecting</span></span><button class="icon-button" id="refresh-button" aria-label="Refresh dashboard">↻</button><span class="top-avatar" aria-label="Security operator">SO</span></div></header>
+    <main id="main" tabindex="-1">
+      <div class="demo-banner" id="demo-banner" hidden><span class="demo-label">INTERACTIVE DEMO</span>Sample findings and simulated fixes. Explore the full workflow.</div>
+      <div class="alert" id="source-error" role="status" hidden></div>
+      <section class="page-heading"><div><div class="eyebrow">SECURITY OPERATIONS</div><h1 id="page-title">Vulnerabilities</h1><p id="page-description">Find what matters. Fix with confidence.</p></div><div class="heading-actions"><button class="button secondary" id="history-button">Remediation history</button><button class="button primary" id="fix-selected" disabled><span aria-hidden="true">✧</span><span id="fix-selected-label">Fix selected</span></button></div></section>
+      <div id="content" aria-live="polite"></div>
+      <footer class="page-footer"><span><span class="tiny-logo" aria-hidden="true"></span>Remediator</span><span id="last-synced">Waiting for inventory</span></footer>
+    </main>
+  </div>
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden><header class="drawer-header"><span class="eyebrow">VULNERABILITY DETAILS</span><button class="icon-button" id="close-drawer" aria-label="Close vulnerability details">×</button></header><div id="drawer-content"></div></aside>
+  <div class="auth-overlay" id="auth-overlay" hidden><form class="auth-card" id="auth-form"><span class="brand-mark" aria-hidden="true"></span><h2>Connect your workspace</h2><p>Enter your operator access token to view findings and manage remediation.</p><label for="access-token">Dashboard access token</label><input id="access-token" type="password" autocomplete="off" required placeholder="Enter your access token"><p class="auth-error" id="auth-error" role="alert"></p><button class="button primary" type="submit">Connect workspace</button><small>Your token is held in this tab’s memory.</small></form></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

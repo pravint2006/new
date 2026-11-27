@@ -318,6 +318,17 @@ class Store:
                 ).fetchall()
             return [self._job(row) for row in rows]
 
+    def list_events(self, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid event limit")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT events.id,events.job_id,jobs.target_id,events.state,"
+                "events.detail,events.created_at FROM events JOIN jobs ON jobs.id=events.job_id "
+                "ORDER BY events.id DESC LIMIT ?", (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def close(self):
         with self._lock:
             self._connection.close()

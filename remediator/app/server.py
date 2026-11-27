@@ -2,17 +2,19 @@
 
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 import json
 import ssl
 import time
 import threading
 
 from .config import environment
+from .dashboard import public_job, snapshot
 
 MAX_BODY = 1024 * 1024
 
 
-def make_server(config, store):
+def make_server(config, store, controller=None):
     targets = {target["id"]: target for target in config["targets"]}
     tokens = {name: environment(target["token_env"], minimum=32) for name, target in targets.items()}
     if len(set(tokens.values())) != len(tokens):
@@ -21,6 +23,13 @@ def make_server(config, store):
         store.upsert_target(target)
     listen = config["listen"]
     test_http = config.get("test_http", False)
+    dashboard = config.get("dashboard", {})
+    demo_ui = bool(dashboard.get("demo", False))
+    if demo_ui and not (test_http and listen["host"] == "127.0.0.1"):
+        raise ValueError("Dashboard demo requires an isolated loopback test server")
+    dashboard_token = environment(dashboard["token_env"], minimum=32) if dashboard.get("token_env") else None
+    if dashboard_token is not None and dashboard_token in tokens.values():
+        raise ValueError("Dashboard access requires a separate operator credential")
     if test_http and listen["host"] not in {"localhost", "127.0.0.1"}:
         raise ValueError("Test HTTP requires IPv4 loopback")
     if not test_http and not (listen.get("cert_file") and listen.get("key_file")):
@@ -44,17 +53,65 @@ def make_server(config, store):
             # Authorization headers, endpoint results, and paths stay out of logs.
             return
 
-        def reply(self, status, body):
-            raw = json.dumps(body, allow_nan=False).encode()
+        def reply(self, status, body, content_type="application/json"):
+            raw = body if isinstance(body, bytes) else json.dumps(body, allow_nan=False).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
             self.close_connection = True
 
+        def dashboard_access(self):
+            if controller is None:
+                self.reply(503, {"error": "Dashboard controller is unavailable."})
+                return False
+            if demo_ui:
+                return True
+            if dashboard_token is None:
+                self.reply(503, {"error": "Configure dashboard.token_env with a dedicated operator credential to enable the dashboard."})
+                return False
+            authorization = self.headers.get_all("Authorization", [])
+            if len(authorization) != 1 or not hmac.compare_digest(
+                    authorization[0].encode(), ("Bearer " + dashboard_token).encode()):
+                self.reply(401, {"error": "Enter your dashboard access token to connect."})
+                return False
+            return True
+
+        def do_GET(self):
+            assets = {"/": ("index.html", "text/html; charset=utf-8"),
+                      "/app.css": ("app.css", "text/css; charset=utf-8"),
+                      "/app.js": ("app.js", "application/javascript; charset=utf-8")}
+            if self.path in assets:
+                name, content_type = assets[self.path]
+                self.reply(200, files("remediator.app").joinpath("web", name).read_bytes(), content_type)
+                return
+            if self.path == "/api/dashboard":
+                if self.dashboard_access():
+                    self.reply(200, snapshot(config, store, controller))
+                return
+            self.reply(404, {"error": "Unknown endpoint"})
+
         def do_POST(self):
+            if self.path == "/api/remediate":
+                if not self.dashboard_access():
+                    return
+                try:
+                    body = self.read_body()
+                    if set(body) != {"finding_id"}:
+                        raise ValueError("Select one vulnerability to remediate.")
+                    job = controller.remediate(body["finding_id"])
+                    self.reply(202, {"job": public_job(job)})
+                except (ValueError, TypeError, KeyError, UnicodeError):
+                    self.reply(409, {"error": "Fix could not be queued. Refresh the finding and check package policy, fresh inventory, vendor fixes, and fleet status."})
+                except (RuntimeError, OSError):
+                    self.reply(503, {"error": "A required integration is unavailable. The fix has not been queued."})
+                return
             if self.path not in {"/v1/poll", "/v1/result"}:
                 self.reply(404, {"error": "Unknown endpoint"})
                 return
@@ -109,6 +166,21 @@ def make_server(config, store):
                 self.reply(400, {"error": "Invalid request or execution state"})
             except (RuntimeError, OSError):
                 self.reply(503, {"error": "Operation unavailable"})
+
+        def read_body(self):
+            lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
+                raise ValueError("A bounded content length is required")
+            length = int(lengths[0])
+            if not 0 < length <= MAX_BODY:
+                raise ValueError("Request exceeds limit")
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("Incomplete request")
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError("Expected a JSON object")
+            return body
 
     context = None
     if not test_http:
