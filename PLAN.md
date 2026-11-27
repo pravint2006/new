@@ -1,0 +1,110 @@
+# Automatic vulnerability remediation
+
+Build an automatic loop from Wazuh findings through vendor-backed remediation,
+restricted execution, service health checks, and fresh vulnerability verification.
+Support deployment on premises and in any cloud. Persist outcomes and exceptions.
+Eligible jobs run under a configured policy without approval for each patch.
+
+## Architecture decision
+
+Approved design: Python 3.12, SQLite single-controller storage, outbound HTTPS
+connectors, and a restricted local patch executor. CONTRACTS.md fixes interfaces
+before the five implementation branches start. Ubuntu/Debian is the initial
+implementation assumption because the latest OS selection is a placeholder.
+
+## Delivery rules
+
+- Exactly five subagents, one role and one sprint each. Reuse the same sprint
+  subagent for corrections. Build independently against CONTRACTS.md in branches sprint-1 through sprint-5.
+  The coordinator owns PLAN.md, DECISIONS.md, CONTRACTS.md, and .gitignore.
+  Tool capacity permits three active subagents alongside the coordinator.
+  Start the remaining two as slots become available in the same execution.
+- Each subagent owns the modules and tests it introduces. Request corrections
+  from the owner instead of editing its files. No additional subagents.
+- Each sprint ends with a summary of changes, verification, and remaining risks
+  and a commit on its worktree branch. Merge branches in numeric order.
+  Run the full suite and lint, review for secrets, then push main once everything
+  passes. This supersedes the original per-sprint push instruction.
+- Keep live infrastructure mutation outside development verification. Use
+  controlled integration environments for actual installation tests.
+- Log small reversible decisions in DECISIONS.md. Present major architecture,
+  persistent model, dependency, and destructive change choices to the user.
+
+## Sprint 1 — Core and trust boundaries
+
+Owner is subagent 1, architect and core implementer.
+
+Review the empty repository and propose the runtime architecture, dependencies,
+and minimal persistent job model. After approval, implement validated finding,
+target, remediation-plan, policy, and job-state contracts. Define adapter
+interfaces, establish packaging, and implement persistence and duplicate-job
+protection within the approved model.
+
+Done when core tests demonstrate invalid input rejection, legal job transitions,
+duplicate protection, and persistence across a restart. Package import and lint
+checks pass. The chosen architecture is recorded with its limitations.
+
+## Sprint 2 — Wazuh ingestion and vendor patch matching
+
+Owner is subagent 2, integrations implementer.
+
+Implement authenticated, certificate-verified Wazuh inventory ingestion with
+pagination and target mapping. Resolve findings against authoritative vendor
+evidence and repository candidates, including operating system release,
+architecture, package revision, and supported version comparisons. Define the
+supported operating system matrix explicitly and use structured unsupported or
+no-fix results for uncovered combinations.
+
+Done when fixtures show correct matching, backported-fix handling, rejection of
+ambiguous targets and mismatched advisories, pagination, and stale inventory
+handling. Full tests and lint pass.
+
+## Sprint 3 — Restricted execution and automatic workflow
+
+Owner is subagent 3, execution and orchestration implementer.
+
+Implement the approved server access transport and local execution boundary.
+Validate jobs against policy and trusted package sources. Drive eligible jobs
+through preflight, installation, permitted restart, health checks, and refreshed
+Wazuh verification. Handle timeouts, retries, concurrency, and recovery using
+explicit supported procedures.
+
+Done when an integration test drives a finding through a simulated endpoint to
+verified remediation, a failed health check stops rollout, duplicate delivery
+does not repeat installation, and failed or unsupported recovery is accurately
+recorded. Full tests and lint pass.
+
+## Sprint 4 — AI remediation selection and adversarial review
+
+Owner is subagent 4, AI integration and security verification implementer.
+
+Integrate one AI agent that selects structured supported remediation procedures
+from evidence. Require deterministic checks before execution. Test hostile
+finding content, command injection, unauthorized targets, forged or expired
+jobs, mismatched fixed versions, model failures, and privilege boundaries.
+Request owner fixes for defects in earlier modules.
+
+Done when structured AI proposals are accepted only with matching trusted
+evidence and policy, model credentials are external, and adverse integration
+tests prove failures cannot become successful repair records. Full tests and
+lint pass. Record which execution paths have real install verification.
+
+## Sprint 5 — Operator entry point and reproducible delivery
+
+Owner is subagent 5, delivery and documentation implementer.
+
+Provide runnable entry points and configuration examples for ingestion,
+automatic execution, verification, and job inspection. Document connector
+enrollment or remote access setup, restricted privileges, credentials,
+maintenance policy, recovery limits, and the supported OS/application matrix.
+Add reproducible validation commands and CI using the chosen toolchain.
+
+Done when a fresh checkout installs successfully and the documented example
+completes the entire remediation loop against a controlled test endpoint.
+Full tests, lint, configuration checks, and secret review pass. Document actual
+live-environment verification and the credentials still needed for deployment.
+
+## Status
+
+- Architecture approved. Shared contracts and isolated worktrees are being prepared.
+- Five sprint implementations will proceed independently within tool capacity.
