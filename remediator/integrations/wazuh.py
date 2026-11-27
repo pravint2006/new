@@ -117,7 +117,7 @@ class WazuhClient:
                 host_os = source.get("host", {}).get("os", {})
                 # Architecture strings may differ between Wazuh and dpkg. APT
                 # inventory and vendor matching validate the exact local arch.
-                if host_os.get("type") and host_os["type"] != "linux":
+                if host_os.get("type") and host_os["type"] not in {"linux", "ubuntu", "debian", "kali"}:
                     continue
                 source_package = source_name(package_data.get("source"), name.split(":")[0])
                 key = (target["id"], identifier, name, installed)
@@ -132,6 +132,75 @@ class WazuhClient:
             except (KeyError, TypeError) as exc:
                 raise ValueError("malformed Wazuh vulnerability record") from exc
         return list(result.values())
+
+    def inventory_snapshot(self, targets):
+        """Read all observed systems and software, with execution policy kept separate."""
+        mapping = {target["wazuh_agent_id"]: target["id"] for target in targets}
+        if len(mapping) != len(targets) or len(set(mapping.values())) != len(targets):
+            raise ValueError("Configured agent mappings must be unique")
+        registered_ids = set(mapping.values())
+
+        def identity(agent):
+            agent_id = agent.get("id")
+            if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 128:
+                raise ValueError("Observed system has no valid Wazuh agent ID")
+            target_id = mapping.get(agent_id)
+            if target_id is None:
+                target_id = "observed-" + hashlib.sha256(agent_id.encode()).hexdigest()[:24]
+                if target_id in registered_ids:
+                    raise ValueError("Discovered and configured asset identities collide")
+            return agent_id, target_id
+
+        # Neither a missing inventory index nor a partial query is an empty scan.
+        systems = self._snapshot("wazuh-states-inventory-system-*", {"match_all": {}})
+        vulnerability_hits = self._snapshot("wazuh-states-vulnerabilities-*", {"match_all": {}})
+        now = int(time.time())
+        assets = {}
+        for hit in systems:
+            source = hit["_source"]
+            agent = source["agent"]
+            agent_id, target_id = identity(agent)
+            host = source.get("host", {})
+            operating_system = host.get("os", {})
+            asset = {"id": target_id, "agent_id": agent_id,
+                     "display_name": str(agent.get("name") or host.get("hostname") or agent_id),
+                     "os": str(operating_system.get("platform") or operating_system.get("name") or "Unknown"),
+                     "os_version": str(operating_system.get("version") or "Unknown"),
+                     "arch": str(host.get("architecture") or "Unknown")}
+            if target_id in assets and assets[target_id] != asset:
+                raise ValueError("System inventory has ambiguous agent identities")
+            assets[target_id] = asset
+        findings = {}
+        for hit in vulnerability_hits:
+            source = hit["_source"]
+            agent = source["agent"]
+            agent_id, target_id = identity(agent)
+            data = source["package"]
+            vulnerability = source["vulnerability"]
+            if str(vulnerability.get("status", "active")).lower() in {"solved", "resolved"}:
+                continue
+            identifier = cve(vulnerability["id"])
+            name = data["name"]
+            installed = data["version"]
+            architecture = str(data.get("architecture") or "Unknown")
+            if not isinstance(name, str) or not isinstance(installed, str):
+                raise ValueError("Invalid observed package identity")
+            package_type = str(data.get("type") or "Unknown")
+            source_package = source_name(data.get("source"), name.split(":")[0]) if package_type == "deb" else name
+            if target_id not in assets:
+                operating_system = source.get("host", {}).get("os", {})
+                assets[target_id] = {"id": target_id, "agent_id": agent_id,
+                                     "display_name": str(agent.get("name") or agent_id),
+                                     "os": str(operating_system.get("platform") or operating_system.get("name") or "Unknown"),
+                                     "os_version": str(operating_system.get("version") or "Unknown"), "arch": architecture}
+            key = (agent_id, identifier, name, installed, architecture)
+            finding_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+            findings[finding_id] = {"id": finding_id, "target_id": target_id, "cve": identifier,
+                                    "package": name, "installed_version": installed, "source_package": source_package,
+                                    "observed_at": now, "package_type": package_type, "package_arch": architecture,
+                                    "severity": str(vulnerability.get("severity") or "Unknown")[:32],
+                                    "description": str(vulnerability.get("description") or "")[:16000]}
+        return {"findings": list(findings.values()), "assets": list(assets.values())}
 
     def confirm_package(self, target, package_name, installed_version, since=None, previous_version=None):
         """Corroborate the repaired version in the actual Wazuh package state.

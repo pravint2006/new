@@ -93,6 +93,35 @@ def validate_finding(value):
     return data
 
 
+def validate_observed_asset(value):
+    """Validate display-only discovery data independently of execution policy."""
+    data = _object(value)
+    _field(data, "id", _ID)
+    for name in ("display_name", "agent_id", "os", "os_version", "arch"):
+        _field(data, name, limit=256)
+    return {name: data[name] for name in ("id", "display_name", "agent_id", "os", "os_version", "arch")}
+
+
+def validate_observed_finding(value):
+    """An observed Windows/application package can have a non-Debian name."""
+    data = _object(value)
+    for name in ("id", "target_id"):
+        _field(data, name, _ID)
+    _field(data, "cve", _CVE)
+    for name in ("package", "source_package", "installed_version"):
+        _field(data, name, limit=512)
+    _timestamp(data, "observed_at")
+    result = {name: data[name] for name in (
+        "id", "target_id", "cve", "package", "source_package", "installed_version", "observed_at",
+    )}
+    for name, limit in (("severity", 32), ("description", 16000), ("package_type", 64), ("package_arch", 64)):
+        value = data.get(name, "Unknown" if name == "severity" else "")
+        if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+            raise ValueError(f"Invalid observed {name}")
+        result[name] = value
+    return result
+
+
 def validate_inventory(value):
     data = _object(value)
     _field(data, "target_id", _ID)

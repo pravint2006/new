@@ -1833,3 +1833,11 @@ input[type=checkbox]:checked:after {
     white-space: nowrap;
   }
 }
+
+.package-name {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}

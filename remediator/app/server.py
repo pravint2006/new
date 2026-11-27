@@ -1,10 +1,12 @@
 """Bounded per-endpoint authenticated HTTP transport."""
 
 import hmac
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 import json
 import ssl
+import sqlite3
 import time
 import threading
 
@@ -55,8 +57,14 @@ def make_server(config, store, controller=None):
 
         def reply(self, status, body, content_type="application/json"):
             raw = body if isinstance(body, bytes) else json.dumps(body, allow_nan=False).encode()
+            compressed = len(raw) > 4096 and "gzip" in self.headers.get("Accept-Encoding", "")
+            if compressed:
+                raw = gzip.compress(raw, compresslevel=3, mtime=0)
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            self.send_header("Vary", "Accept-Encoding")
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -93,7 +101,24 @@ def make_server(config, store, controller=None):
                 return
             if self.path == "/api/dashboard":
                 if self.dashboard_access():
-                    self.reply(200, snapshot(config, store, controller))
+                    try:
+                        self.reply(200, snapshot(config, store, controller))
+                    except sqlite3.Error:
+                        self.reply(503, {"error": "SQLite inventory is temporarily unavailable."})
+                return
+            if self.path.startswith("/api/findings/"):
+                if not self.dashboard_access():
+                    return
+                try:
+                    finding = store.get_observed_finding(controller.source_fingerprint, self.path[len("/api/findings/"):])
+                    if finding is None:
+                        self.reply(404, {"error": "Finding is no longer active."})
+                    else:
+                        self.reply(200, {"finding": finding})
+                except ValueError:
+                    self.reply(400, {"error": "Invalid finding identifier."})
+                except sqlite3.Error:
+                    self.reply(503, {"error": "SQLite inventory is temporarily unavailable."})
                 return
             self.reply(404, {"error": "Unknown endpoint"})
 

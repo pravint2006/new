@@ -12,6 +12,52 @@ One job runs across the fleet at a time. Eligible jobs run without per-patch
 approval. An AI model can select the validated update procedure through Ollama.
 With `ai: {}`, procedure selection is deterministic and makes no model call.
 
+## SQLite inventory and real Wazuh data
+
+SQLite stores the source inventory as well as remediation jobs and audit events.
+Successful Wazuh syncs atomically update active findings and observed assets.
+Findings remain available after an application restart or a source outage. The
+UI shows saved inventory with a warning until a fresh sync succeeds. A complete
+successful scan can resolve disappeared findings in source history. Remediation
+success still requires its separate endpoint and Wazuh verification checks.
+
+To discover all systems in Wazuh, enable `wazuh.discover_assets`. Observation-only
+operation accepts an empty `targets` list with automatic remediation disabled.
+
+```json
+{
+  "wazuh": {
+    "url": "https://your-indexer:9200",
+    "username_env": "WAZUH_USERNAME",
+    "password_env": "WAZUH_PASSWORD",
+    "ca_file": "/etc/remediator/indexer-ca.pem",
+    "discover_assets": true
+  },
+  "targets": [],
+  "automatic_remediation": false
+}
+```
+
+Combine those fields with the database, listener, and dashboard settings from
+`examples/controller.json`. Windows, Kali, and other observed systems can appear
+without being enrolled for patch execution. Execution eligibility continues to
+require an explicit supported target policy and authenticated endpoint connector.
+
+Credentials can come from the service environment or an optional owner-private
+JSON file referenced by `credentials_file`. Its keys must be environment variable
+names already declared in configuration. The file must have mode 0600 and remain
+outside version control. Environment values take precedence. Configuration paths
+resolve beside the controller JSON file.
+
+Run the real controller with its configured data source.
+
+```sh
+python3 -m remediator --config /path/to/controller.json serve
+```
+
+The `ui-demo` command continues to use explicitly simulated data. Live controller
+mode reads its Wazuh source and persisted SQLite inventory.
+
 ## Web dashboard
 
 The application includes a responsive security workspace with overview,

@@ -113,7 +113,7 @@ opened. Every branch passed its own test and lint checks before handoff.
 
 ## Final verification
 
-- 128 tests pass on the consolidated implementation, including adversarial inputs,
+- 149 tests pass on the consolidated implementation, including adversarial inputs,
   transactional deduplication, concurrent leases, crash/replay recovery,
   authenticated transport, patch matching, and post-install verification.
 - Ruff E4/E7/E9/F, Python compilation, shell syntax, example configuration,
@@ -164,3 +164,25 @@ operator login and memory-only credentials, and escaped untrusted descriptions.
 Both wheel and single-file archive serve the UI outside the checkout. CI also
 checks JavaScript syntax. Live Wazuh and actual server repair validation remain
 as documented in the environment-validation section.
+
+## Durable real-data inventory
+
+SQLite now persists complete Wazuh finding and observed-asset snapshots alongside
+existing jobs and events. Existing databases are upgraded with additive tables.
+Source fingerprints isolate connection scopes. Failures and restarts retain the
+last complete inventory with a freshness warning. Missing records resolve only
+on a complete successful scan, independently of remediation success.
+
+The existing local Wazuh indexer was connected using a dedicated inventory-reader
+identity and verified HTTPS. The collector imported 7,434 real findings across
+three observed systems. Runtime database, credentials, and source-specific
+configuration are kept in ignored private storage. The local dashboard now serves
+those records in live mode. Observed systems are not automatically enrolled for
+patch execution.
+
+Validation includes 149 tests, a legacy-database upgrade, atomic rollback during
+snapshot failure, restart recovery, source isolation, credential permissions,
+read-only discovery, and reduced rewrites for unchanged data. Live browser checks
+confirmed the stored finding count, observed-system filtering, monitoring-only
+fix blocking, six UI pages, and a 390px mobile layout. SQLite integrity_check
+returned ok. Source security administration access was denied to the reader.

@@ -1,6 +1,8 @@
 """Automatic planning and independent post-installation verification."""
 
-from copy import deepcopy
+import hashlib
+import json
+import sqlite3
 import threading
 import time
 
@@ -18,11 +20,14 @@ class Controller:
         self.resolver = resolver
         self.selector = selector
         self.stop_event = None
-        self._snapshot_lock = threading.Lock()
-        self._findings = []
-        self._last_sync = None
+        self._sync_lock = threading.Lock()
+        self._source_verified = False
         self._sync_error = None
         self.targets = {target["id"]: target for target in config["targets"]}
+        identity = {"url": config.get("wazuh", {}).get("url", "local-source"),
+                    "discovery": config.get("wazuh", {}).get("discover_assets", False),
+                    "targets": sorted((target["id"], target["wazuh_agent_id"]) for target in self.targets.values())}
+        self.source_fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         for target in self.targets.values():
             self.store.upsert_target(target)
 
@@ -59,6 +64,9 @@ class Controller:
                 break
             target = self.targets.get(finding.get("target_id"))
             if target is None:
+                if self.config.get("wazuh", {}).get("discover_assets", False):
+                    counts["deferred"] += 1
+                    continue
                 raise ValueError("Wazuh returned an unmapped target")
             try:
                 job = self._enqueue_finding(finding, now=now)
@@ -73,31 +81,54 @@ class Controller:
         return counts
 
     def refresh_findings(self):
-        try:
-            findings = self.wazuh.findings(list(self.targets.values()))
-            if not isinstance(findings, list):
-                raise RuntimeError("Wazuh did not return a complete finding list")
-        except (ValueError, RuntimeError, OSError):
-            with self._snapshot_lock:
-                self._sync_error = "Wazuh inventory refresh failed. Check the indexer connection."
-            raise
-        with self._snapshot_lock:
-            self._findings = deepcopy(findings)
-            self._last_sync = int(time.time())
+        with self._sync_lock:
+            try:
+                targets = list(self.targets.values())
+                if self.config.get("wazuh", {}).get("discover_assets", False):
+                    snapshot = self.wazuh.inventory_snapshot(targets)
+                    findings, assets = snapshot["findings"], snapshot["assets"]
+                else:
+                    findings = self.wazuh.findings(targets)
+                    assets = [{"id": target["id"], "agent_id": target["wazuh_agent_id"],
+                               "display_name": target["id"], "os": target["os"],
+                               "os_version": target["os_version"], "arch": target["arch"]} for target in targets]
+                if not isinstance(findings, list) or not isinstance(assets, list):
+                    raise RuntimeError("Wazuh did not return a complete source snapshot")
+                self.store.save_source_snapshot(self.source_fingerprint, findings, assets)
+            except (ValueError, KeyError, TypeError, RuntimeError, OSError, sqlite3.Error) as error:
+                self._source_verified = False
+                self._sync_error = "Inventory synchronization failed. Showing the last saved SQLite snapshot."
+                try:
+                    self.store.record_source_failure(self.source_fingerprint, self._sync_error)
+                except sqlite3.Error:
+                    # Keep a runtime warning if the disk cannot record a failure.
+                    pass
+                if isinstance(error, (KeyError, TypeError, sqlite3.Error)):
+                    raise RuntimeError("Unable to persist a complete Wazuh inventory") from error
+                raise
+            self._source_verified = True
             self._sync_error = None
-        return findings
+            return findings
 
     def findings_snapshot(self):
-        with self._snapshot_lock:
-            return {"findings": deepcopy(self._findings), "last_sync": self._last_sync,
-                    "error": self._sync_error}
+        snapshot = self.store.source_snapshot(self.source_fingerprint)
+        snapshot["error"] = self._sync_error or snapshot["error"]
+        if not self._source_verified and snapshot["last_sync"] and not snapshot["error"]:
+            snapshot["error"] = "Showing saved inventory. Awaiting a fresh Wazuh synchronization."
+        if snapshot["last_sync"] and time.time() - snapshot["last_sync"] > max(120, self.config.get("tick_interval", 30) * 3):
+            snapshot["error"] = snapshot["error"] or "Wazuh synchronization is overdue. Showing saved inventory."
+        return snapshot
 
     def _enqueue_finding(self, finding, now=None):
         target = self.targets.get(finding.get("target_id"))
         if target is None:
             raise ValueError("Finding does not map to a configured server")
-        evidence = self.resolver.resolve(finding, target)
+        if finding.get("package") not in target["allowed_packages"]:
+            return None
         inventory = self.store.get_inventory(target["id"])
+        if inventory is None:
+            return None
+        evidence = self.resolver.resolve(finding, target)
         plan = _build_plan(finding, target, inventory, evidence, now=now)
         if plan is None:
             return None

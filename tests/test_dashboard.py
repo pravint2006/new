@@ -150,6 +150,19 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(data["findings"][0]["can_fix"])
         self.assertIn("outside", data["findings"][0]["reason"])
 
+    def test_summary_limits_description_and_detail_reads_the_full_sqlite_record(self):
+        self.source.findings.return_value = [{**self.finding, "description": "A" * 2000}]
+        self.controller.refresh_findings()
+        summary = self.request("/api/dashboard")[1]["findings"][0]
+        self.assertEqual(len(summary["description"]), 350)
+        status, detail = self.request("/api/findings/finding-1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(detail["finding"]["description"]), 2000)
+        self.assertEqual(self.request("/api/findings/finding-1", token=None)[0], 401)
+        self.source.findings.return_value = []
+        self.controller.refresh_findings()
+        self.assertEqual(self.request("/api/findings/finding-1")[0], 404)
+
 
 class DashboardDemoTests(unittest.TestCase):
     def test_demo_click_progresses_through_real_store_and_verification(self):

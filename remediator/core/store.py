@@ -13,6 +13,7 @@ import uuid
 
 from remediator.core.models import (
     validate_inventory, validate_plan, validate_result, validate_target,
+    validate_observed_asset, validate_observed_finding,
 )
 from remediator.core.policy import validate_plan_for_target
 
@@ -80,7 +81,129 @@ class Store:
                 ON jobs(state, target_id, created_at);
             CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active_per_target
                 ON jobs(target_id) WHERE state IN ('leased', 'verifying');
+            CREATE TABLE IF NOT EXISTS source_sync (
+                fingerprint TEXT PRIMARY KEY,
+                last_success INTEGER,
+                last_attempt INTEGER NOT NULL,
+                error TEXT
+            );
+            CREATE TABLE IF NOT EXISTS observed_assets (
+                fingerprint TEXT NOT NULL REFERENCES source_sync(fingerprint),
+                id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY(fingerprint, id)
+            );
+            CREATE TABLE IF NOT EXISTS findings (
+                fingerprint TEXT NOT NULL REFERENCES source_sync(fingerprint),
+                id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                resolved_at INTEGER,
+                PRIMARY KEY(fingerprint, id)
+            );
+            CREATE INDEX IF NOT EXISTS findings_active_source
+                ON findings(fingerprint, resolved_at, target_id);
         """)
+
+    def save_source_snapshot(self, fingerprint, findings, assets, observed_at=None):
+        """Commit a complete successful scan atomically, preserving finding history."""
+        observed_at = _now(observed_at)
+        if not isinstance(fingerprint, str) or not fingerprint or len(fingerprint) > 128:
+            raise ValueError("Invalid source fingerprint")
+        if not isinstance(findings, list) or not isinstance(assets, list):
+            raise ValueError("A complete source snapshot is required")
+        findings = [validate_observed_finding(item) for item in findings]
+        assets = [validate_observed_asset(item) for item in assets]
+        asset_ids = {item["id"] for item in assets}
+        if len(asset_ids) != len(assets) or len({item["id"] for item in findings}) != len(findings):
+            raise ValueError("Duplicate snapshot identities")
+        if any(item["target_id"] not in asset_ids for item in findings):
+            raise ValueError("Every finding must map to an observed asset")
+        with self._transaction():
+            prior = self._connection.execute(
+                "SELECT last_success FROM source_sync WHERE fingerprint=?", (fingerprint,),
+            ).fetchone()
+            if prior and prior["last_success"] is not None and prior["last_success"] > observed_at:
+                raise ValueError("Snapshot predates the persisted source inventory")
+            self._connection.execute(
+                "INSERT INTO source_sync VALUES(?,?,?,NULL) "
+                "ON CONFLICT(fingerprint) DO UPDATE SET last_success=excluded.last_success,"
+                "last_attempt=excluded.last_attempt,error=NULL", (fingerprint, observed_at, observed_at),
+            )
+            self._connection.execute("DELETE FROM observed_assets WHERE fingerprint=?", (fingerprint,))
+            self._connection.executemany(
+                "INSERT INTO observed_assets VALUES(?,?,?)",
+                [(fingerprint, item["id"], _json(item)) for item in assets],
+            )
+            incoming = {item["id"] for item in findings}
+            previous = {row["id"] for row in self._connection.execute(
+                "SELECT id FROM findings WHERE fingerprint=? AND resolved_at IS NULL", (fingerprint,),
+            ).fetchall()}
+            prior_success = prior["last_success"] if prior and prior["last_success"] is not None else observed_at
+            self._connection.executemany(
+                "UPDATE findings SET resolved_at=?,last_seen=? WHERE fingerprint=? AND id=?",
+                [(observed_at, prior_success, fingerprint, identifier) for identifier in previous - incoming],
+            )
+            self._connection.executemany(
+                "INSERT INTO findings VALUES(?,?,?,?,?,?,NULL) "
+                "ON CONFLICT(fingerprint,id) DO UPDATE SET target_id=excluded.target_id,"
+                "data=excluded.data,last_seen=excluded.last_seen,resolved_at=NULL "
+                "WHERE findings.data<>excluded.data OR findings.resolved_at IS NOT NULL",
+                [(fingerprint, item["id"], item["target_id"], _json({key: value for key, value in item.items() if key != "observed_at"}),
+                  observed_at, observed_at) for item in findings],
+            )
+
+    def record_source_failure(self, fingerprint, detail, observed_at=None):
+        observed_at = _now(observed_at)
+        if not isinstance(detail, str) or not detail or len(detail) > 1024:
+            raise ValueError("Invalid source failure detail")
+        with self._transaction():
+            self._connection.execute(
+                "INSERT INTO source_sync VALUES(?,NULL,?,?) ON CONFLICT(fingerprint) "
+                "DO UPDATE SET last_attempt=excluded.last_attempt,error=excluded.error",
+                (fingerprint, observed_at, detail),
+            )
+
+    def source_snapshot(self, fingerprint):
+        with self._lock:
+            # One transaction keeps findings and freshness metadata in the same generation.
+            self._connection.execute("BEGIN")
+            try:
+                source = self._connection.execute(
+                    "SELECT * FROM source_sync WHERE fingerprint=?", (fingerprint,),
+                ).fetchone()
+                findings = self._connection.execute(
+                    "SELECT data FROM findings WHERE fingerprint=? AND resolved_at IS NULL ORDER BY id",
+                    (fingerprint,),
+                ).fetchall()
+                assets = self._connection.execute(
+                    "SELECT data FROM observed_assets WHERE fingerprint=? ORDER BY id", (fingerprint,),
+                ).fetchall()
+            finally:
+                self._connection.rollback()
+        records = [json.loads(row["data"]) for row in findings]
+        for record in records:
+            record["observed_at"] = source["last_success"]
+        return {"findings": records,
+                "assets": [json.loads(row["data"]) for row in assets],
+                "last_sync": source["last_success"] if source else None,
+                "last_attempt": source["last_attempt"] if source else None,
+                "error": source["error"] if source else None}
+
+    def get_observed_finding(self, fingerprint, finding_id):
+        if not isinstance(finding_id, str) or not 0 < len(finding_id) <= 128:
+            raise ValueError("Invalid finding identifier")
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT findings.data,source_sync.last_success FROM findings JOIN source_sync "
+                "ON findings.fingerprint=source_sync.fingerprint WHERE findings.fingerprint=? "
+                "AND findings.id=? AND findings.resolved_at IS NULL", (fingerprint, finding_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row["data"]), "observed_at": row["last_success"]}
 
     @contextmanager
     def _transaction(self):

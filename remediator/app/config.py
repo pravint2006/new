@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from urllib.parse import urlsplit
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -77,7 +78,9 @@ def validate_config(config):
     if not isinstance(config.get("database"), str) or not config["database"]:
         raise ValueError("Controller requires a database path")
     targets = config.get("targets")
-    if not isinstance(targets, list) or not targets:
+    source_config = config.get("wazuh", {})
+    observation_only = isinstance(source_config, dict) and source_config.get("discover_assets") is True and config.get("automatic_remediation") is False
+    if not isinstance(targets, list) or (not targets and not observation_only):
         raise ValueError("At least one target is required")
     config["targets"] = [_target(target) for target in targets]
     for key in ("id", "wazuh_agent_id", "token_env"):
@@ -89,6 +92,8 @@ def validate_config(config):
     wazuh = config.get("wazuh")
     if not isinstance(wazuh, dict):
         raise ValueError("Wazuh configuration is required")
+    if type(wazuh.get("discover_assets", False)) is not bool:
+        raise ValueError("discover_assets must be true or false")
     _url(wazuh.get("url"))
     _env_name(wazuh.get("username_env"))
     _env_name(wazuh.get("password_env"))
@@ -102,6 +107,8 @@ def validate_config(config):
     if ai.get("token_env"):
         _env_name(ai["token_env"])
     config["ai"] = ai
+    if "credentials_file" in config and (not isinstance(config["credentials_file"], str) or not config["credentials_file"]):
+        raise ValueError("Invalid credentials_file path")
     listen = config.get("listen")
     if not isinstance(listen, dict) or not isinstance(listen.get("host"), str):
         raise ValueError("Explicit listen configuration is required")
@@ -141,7 +148,7 @@ def load_config(path):
         raise ValueError("Cannot read JSON configuration") from exc
     config = validate_config(config)
     # Relative paths consistently resolve beside the configuration file.
-    for key in ("database", "state_path", "evidence_file", "ca_file"):
+    for key in ("database", "state_path", "evidence_file", "ca_file", "credentials_file"):
         if config.get(key) and config[key] != ":memory:":
             config[key] = str((path.parent / config[key]).resolve())
     for section, keys in (("listen", ("cert_file", "key_file")), ("wazuh", ("ca_file",))):
@@ -149,3 +156,32 @@ def load_config(path):
             if config.get(section, {}).get(key):
                 config[section][key] = str((path.parent / config[section][key]).resolve())
     return config
+
+
+def load_credentials(config):
+    """Load only configured secret names from an owner-private JSON file."""
+    name = config.get("credentials_file")
+    if name is None:
+        return
+    path = Path(name)
+    metadata = path.stat()
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077 or metadata.st_uid not in {0, os.geteuid()}:
+        raise ValueError("Credential file must be private and owned by the service identity or root")
+    if metadata.st_size > 16384:
+        raise ValueError("Credential file exceeds size limit")
+    credentials = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(credentials, dict):
+        raise ValueError("Credential file must contain an object")
+    allowed = {target["token_env"] for target in config.get("targets", [])}
+    for section, fields in (("wazuh", ("username_env", "password_env")), ("dashboard", ("token_env",)), ("ai", ("token_env",))):
+        allowed.update(config.get(section, {})[key] for key in fields if config.get(section, {}).get(key))
+    if config.get("token_env"):
+        allowed.add(config["token_env"])
+    if set(credentials) - allowed:
+        raise ValueError("Credential file includes unconfigured environment variable names")
+    for key, value in credentials.items():
+        _env_name(key)
+        if not isinstance(value, str) or not value or "\n" in value or "\r" in value:
+            raise ValueError("Invalid credential file value")
+    for key, value in credentials.items():
+        os.environ.setdefault(key, value)

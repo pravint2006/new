@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from .config import environment, load_config
+from .config import environment, load_config, load_credentials
 
 
 def _controller(config, store):
@@ -71,6 +71,8 @@ def main(argv=None):
             run_helper(args.config, args.socket, args.uid, args.gid)
             return 0
         config = load_config(args.config)
+        if args.command != "jobs":
+            load_credentials(config)
         if args.command == "connector":
             if "controller_url" not in config:
                 raise ValueError("Connector command requires endpoint configuration")

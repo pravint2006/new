@@ -33,6 +33,48 @@ The controller identity needs read access to its TLS key and configuration and
 write access to its state directory. `serve` runs a controller tick every
 `tick_interval` seconds while accepting connector requests.
 
+## Persistent Wazuh discovery
+
+Enable `wazuh.discover_assets` to read complete vulnerability and system inventory
+snapshots. The reader needs read/search and scroll access to these index patterns.
+
+- `wazuh-states-vulnerabilities-*`
+- `wazuh-states-inventory-system-*`
+- `wazuh-states-inventory-packages-*`
+
+Use a dedicated inventory-reader identity. Administrative API access is unnecessary
+for the running application. Validate the Wazuh HTTPS certificate with its trusted
+CA. Provision credentials through the service environment or `credentials_file`,
+an owner-private JSON object containing the configured secret variable names.
+The application rejects world-readable credential files and unconfigured variable
+names. Keep credentials, SQLite files, and source exports in private runtime storage.
+
+Discovery is independent of patch enrollment. For an inventory-only workspace,
+set `targets` to an empty list, `automatic_remediation` to false, and
+`wazuh.discover_assets` to true. Observed Windows or other unsupported systems are
+visible with monitoring-only status. Add explicit supported target profiles and
+connectors when enrolling a server for remediation. Discovered data never grants
+execution permission or creates an execution target automatically.
+
+Startup adds the inventory tables to existing databases without changing existing
+job or target tables. `findings` retains first-seen and resolution history,
+`observed_assets` holds the latest observed systems, and `source_sync` records the
+last successful query and any synchronization failure. Source fingerprints isolate
+cache data when the indexer URL or agent mapping changes.
+
+Source acquisition time lives in `source_sync`. Active finding reads use that
+successful-snapshot time as `observed_at`. Unchanged payloads avoid full rewrites.
+The stored per-finding `last_seen` is advanced when content changes or a record
+reappears, and finalized to the previous successful source time when it resolves.
+A partial or failed query preserves the complete previous inventory. A restarted
+controller displays cached inventory with an explicit freshness warning until it
+has verified the current source. Source removals leave remediation job outcomes
+unchanged.
+
+The list API returns short descriptions. Opening a finding loads its full stored
+description through the authenticated detail API. Gzip responses and slower idle
+polling reduce large-inventory transfer overhead.
+
 ## Dashboard access and click-to-fix
 
 The controller serves the UI at its HTTPS root URL, such as

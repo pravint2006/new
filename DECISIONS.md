@@ -77,3 +77,21 @@
   its static frontend require no Node installation or third-party Python runtime.
 - Use full-width dashboard content with 32px desktop padding to avoid centered
   side gaps on wide displays and zoomed-out browser windows.
+
+- Persist complete Wazuh snapshots in additive SQLite inventory tables, retaining
+  source failures, first-seen history, and resolved records across restarts.
+- Keep observed assets independent of approved execution targets so unsupported
+  operating systems and arbitrary application names can be displayed safely.
+- Key stored snapshots by indexer URL, discovery mode, and configured agent mapping
+  to prevent unrelated cached inventories appearing after connection changes.
+- Serialize source syncs and commit each complete snapshot in one transaction;
+  normalize malformed-source and SQLite errors so collection remains retryable.
+- Provision a dedicated inventory-reader identity for the existing local Wazuh
+  source. Its Wazuh state-index grants are read-only. Preserve existing platform
+  role mappings and keep administrator credentials outside the application.
+- Store local reader and operator credentials in an ignored owner-private runtime
+  file. Load only configured secret names, with environment overrides preserved.
+- Run the local real-data dashboard on loopback with observation-only discovery.
+  Existing monitored systems remain unenrolled for patch execution.
+- Avoid rewriting unchanged source payloads. Derive active observation freshness
+  from the successful source generation and fetch long descriptions on demand.

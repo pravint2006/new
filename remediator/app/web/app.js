@@ -43,6 +43,7 @@ const jobStates = {
 };
 let toastTimer;
 let refreshInProgress = false;
+let lastRefreshed = 0;
 
 function relative(timestamp) {
   if (!timestamp) return "Never";
@@ -113,6 +114,7 @@ async function refresh() {
   refreshInProgress = true;
   try {
     state.data = await api("/api/dashboard");
+    lastRefreshed = Date.now();
     $("#auth-overlay").hidden = true;
     $("#auth-error").textContent = "";
     const activeIds = new Set(state.data.findings.filter((item) => item.can_fix).map((item) => item.id));
@@ -175,14 +177,15 @@ function paint() {
   $("#nav-count").textContent = state.data.findings.length;
   $("#demo-banner").hidden = !state.data.demo;
   $("#workspace-name").textContent = state.data.demo ? "Demo workspace" : "Security workspace";
-  $("#engine-label").textContent = state.data.halted ? "Dispatch paused" : state.data.automatic ? "Automation enabled" : "Click-to-fix enabled";
-  $("#engine-caption").textContent = state.data.halted ? "Review remediation history" : "Policy checks protect every fix";
+  const monitoringOnly = state.data.assets.length > 0 && state.data.assets.every((asset) => asset.managed === false);
+  $("#engine-label").textContent = state.data.halted ? "Dispatch paused" : monitoringOnly ? "Inventory monitoring" : state.data.automatic ? "Automation enabled" : "Click-to-fix enabled";
+  $("#engine-caption").textContent = state.data.halted ? "Review remediation history" : monitoringOnly ? "SQLite-backed Wazuh inventory" : "Policy checks protect every fix";
   $("#engine-dot").classList.toggle("warning", state.data.halted);
   $("#source-status").textContent = state.data.sync.error ? "Source unavailable" : state.data.sync.last_success ? "Wazuh synchronized" : "Awaiting Wazuh";
   $("#source-dot").classList.toggle("warning", Boolean(state.data.sync.error || !state.data.sync.last_success));
   $("#source-error").hidden = !state.data.sync.error && !state.data.halted;
   $("#source-error").textContent = state.data.sync.error || "Fleet dispatch is paused after a failed or interrupted job. Review the recorded outcome before continuing.";
-  $("#last-synced").textContent = `Last synchronized ${relative(state.data.sync.last_success)}`;
+  $("#last-synced").textContent = `SQLite · Last synchronized ${relative(state.data.sync.last_success)}`;
   $("#fix-selected").hidden = state.page !== "vulnerabilities";
   $("#history-button").hidden = state.page === "remediations";
   const content = $("#content");
@@ -213,7 +216,7 @@ function vulnerabilityPage() {
     <section class="panel"><div class="panel-title"><div><h2>All vulnerabilities <span class="title-count">${state.data.findings.length} findings</span></h2><p>Detected across your connected servers</p></div><button class="subtle-action" data-action="export">Export CSV</button></div>
     <div class="filters"><label class="search"><span aria-hidden="true">⌕</span><input id="finding-search" type="search" aria-label="Search vulnerabilities" placeholder="Search CVE, package, or asset…" value="${escapeHTML(f.search)}"></label>
       <label class="select-wrap"><select id="severity-filter" aria-label="Filter severity">${["all", "Critical", "High", "Medium", "Low", "Unknown"].map((item) => `<option value="${item}" ${f.severity === item ? "selected" : ""}>${item === "all" ? "All severities" : item}</option>`).join("")}</select></label>
-      <label class="select-wrap"><select id="asset-filter" aria-label="Filter asset"><option value="all">All assets</option>${state.data.assets.map((asset) => `<option value="${escapeHTML(asset.id)}" ${f.asset === asset.id ? "selected" : ""}>${escapeHTML(asset.id)}</option>`).join("")}</select></label>
+      <label class="select-wrap"><select id="asset-filter" aria-label="Filter asset"><option value="all">All assets</option>${state.data.assets.map((asset) => `<option value="${escapeHTML(asset.id)}" ${f.asset === asset.id ? "selected" : ""}>${escapeHTML(asset.display_name || asset.id)}</option>`).join("")}</select></label>
       <label class="select-wrap"><select id="status-filter" aria-label="Filter status">${[["all", "All statuses"], ["ready", "Ready for checks"], ["active", "In progress"], ["review", "Needs review"]].map(([value, label]) => `<option value="${value}" ${f.status === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><span class="filter-label">Updated from Wazuh</span></div>
     <div class="table-wrap"><table class="vuln-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select eligible findings on this page"></th><th>Severity</th><th>Vulnerability</th><th>Affected package</th><th>Asset</th><th>Status</th><th>Action</th></tr></thead><tbody id="finding-rows"></tbody></table><div id="finding-empty" hidden></div></div>
     <div class="table-footer"><span id="finding-count"></span><div class="pagination" id="pagination"></div></div></section>
@@ -224,7 +227,7 @@ function filteredFindings() {
   const f = state.filters;
   const query = f.search.toLowerCase().trim();
   return state.data.findings.filter((item) => {
-    const text = `${item.cve} ${item.package} ${item.target_id} ${item.description || ""}`.toLowerCase();
+    const text = `${item.cve} ${item.package} ${item.target_id} ${item.target_name || ""} ${item.description || ""}`.toLowerCase();
     const active = ["pending", "leased", "verifying"].includes(item.job_state);
     return (!query || text.includes(query)) && (f.severity === "all" || item.severity === f.severity) &&
       (f.asset === "all" || item.target_id === f.asset) &&
@@ -239,10 +242,10 @@ function renderRows() {
   const start = (state.pageNumber - 1) * state.pageSize;
   const visible = findings.slice(start, start + state.pageSize);
   $("#finding-rows").innerHTML = visible.map((item) => `<tr class="${state.selected.has(item.id) ? "selected" : ""}">
-    <td><input type="checkbox" data-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.cve)} on ${escapeHTML(item.target_id)}" ${state.selected.has(item.id) ? "checked" : ""} ${!item.can_fix || state.busy ? "disabled" : ""}></td>
+    <td><input type="checkbox" data-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.cve)} on ${escapeHTML(item.target_name || item.target_id)}" ${state.selected.has(item.id) ? "checked" : ""} ${!item.can_fix || state.busy ? "disabled" : ""}></td>
     <td>${severityBadge(item.severity)}</td><td><button class="cve-link" data-finding="${escapeHTML(item.id)}">${escapeHTML(item.cve)}</button><div class="cell-sub">${escapeHTML(item.description || `${item.package} security vulnerability`)}</div></td>
     <td><span class="package-name">${escapeHTML(item.package)}</span><div class="cell-sub">${escapeHTML(item.installed_version)}</div></td>
-    <td><span class="asset-link">${escapeHTML(item.target_id)}</span><div class="cell-sub">${escapeHTML(item.os)} ${escapeHTML(item.os_version)}</div></td>
+    <td><span class="asset-link">${escapeHTML(item.target_name || item.target_id)}</span><div class="cell-sub">${escapeHTML(item.os)} ${escapeHTML(item.os_version)}</div></td>
     <td>${findingBadge(item)}</td><td><button class="row-action" data-finding="${escapeHTML(item.id)}">${item.can_fix ? "Review & fix" : "View details"}</button></td></tr>`).join("");
   $("#finding-empty").hidden = findings.length > 0;
   $("#finding-empty").innerHTML = empty(state.data.findings.length ? "No matching findings" : "Your workspace is clear", state.data.findings.length ? "Try another search or adjust your filters." : state.data.sync.last_success ? "No active vulnerabilities were returned by the latest Wazuh inventory query." : "Findings will appear when the controller synchronizes with Wazuh.");
@@ -292,7 +295,7 @@ function overviewPage() {
       <strong>${count}</strong></div>`).join("");
   const priorities = state.data.findings.slice(0, 4).map((item) => `
     <li>${severityBadge(item.severity)}<div><strong>${escapeHTML(item.cve)}</strong>
-      <small>${escapeHTML(item.package)} · ${escapeHTML(item.target_id)}</small></div>
+      <small>${escapeHTML(item.package)} · ${escapeHTML(item.target_name || item.target_id)}</small></div>
       <button class="button secondary" data-finding="${escapeHTML(item.id)}">Review</button></li>`).join("");
   const mode = state.data.automatic ? "Automatic remediation is enabled." : "Your workspace is in click-to-fix mode.";
   const explanation = state.data.automatic ? "Eligible findings are queued by the controller."
@@ -309,11 +312,11 @@ function overviewPage() {
 function assetsPage() {
   const cards = state.data.assets.map((asset) => `
     <article class="asset-card"><div class="asset-card-top"><span class="server-symbol" aria-hidden="true">▤</span>
-      <span class="state-badge ${asset.online ? "status-ready" : "status-muted"}">${asset.online ? "Connected" : "Awaiting connector"}</span></div>
-      <h3>${escapeHTML(asset.id)}</h3><span class="asset-meta">${escapeHTML(asset.os)} ${escapeHTML(asset.os_version)} · ${escapeHTML(asset.arch)}</span>
+      <span class="state-badge ${asset.online ? "status-ready" : "status-muted"}">${asset.managed === false ? "Monitoring only" : asset.online ? "Connected" : "Awaiting connector"}</span></div>
+      <h3>${escapeHTML(asset.display_name || asset.id)}</h3><span class="asset-meta">${escapeHTML(asset.os)} ${escapeHTML(asset.os_version)} · ${escapeHTML(asset.arch)}</span>
       <dl><div><dt>Active vulnerabilities</dt><dd>${asset.vulnerabilities}</dd></div>
-        <div><dt>Last inventory</dt><dd>${relative(asset.last_seen)}</dd></div>
-        <div><dt>Approved packages</dt><dd>${asset.allowed_packages.length}</dd></div></dl>
+        <div><dt>${asset.managed === false ? "Last source sync" : "Last inventory"}</dt><dd>${relative(asset.managed === false ? asset.source_observed_at : asset.last_seen)}</dd></div>
+        <div><dt>Patch policy</dt><dd>${asset.managed === false ? "Not enrolled" : `${asset.allowed_packages.length} approved packages`}</dd></div></dl>
       <button class="button secondary" data-asset="${escapeHTML(asset.id)}">View vulnerabilities</button></article>`).join("");
   return `${stats()}<div class="asset-grid">${cards}</div>`;
 }
@@ -330,9 +333,9 @@ function activityPage() {
 function settingsPage() {
   const config = state.data.settings;
   const row = (label, value) => `<div class="setting-row"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`;
-  return `<div class="settings-grid"><section class="panel"><div class="panel-title"><h2>Workspace connections</h2></div><div class="panel-body">${row("Vulnerability source", "Wazuh Indexer")}${row("Last successful sync", date(state.data.sync.last_success))}${row("Procedure selection", config.selection)}${row("Model", config.model || "No model configured")}${row("Operator access", state.data.demo ? "Isolated local demo" : "Dedicated access token")}</div></section>
+  return `<div class="settings-grid"><section class="panel"><div class="panel-title"><h2>Workspace connections</h2></div><div class="panel-body">${row("Vulnerability source", "Wazuh Indexer")}${row("Inventory storage", "SQLite")}${row("Last successful sync", date(state.data.sync.last_success))}${row("Procedure selection", config.selection)}${row("Model", config.model || "No model configured")}${row("Operator access", state.data.demo ? "Isolated local demo" : "Dedicated access token")}</div></section>
     <section class="panel"><div class="panel-title"><h2>Remediation guardrails</h2></div><div class="panel-body">${row("Execution mode", state.data.automatic ? "Automatic" : "Click to fix")}${row("Fleet concurrency", "One active job")}${row("Controller interval", `${config.tick_interval} seconds`)}${row("Job lease", `${config.lease_seconds} seconds`)}${row("Verification deadline", `${Math.round(config.verification_timeout / 3600)} hours`)}${row("Reboots", "Application-specific recovery required")}</div></section></div>
-    <section class="panel wide-panel"><div class="panel-title"><div><h2>Server package policies</h2><p>Package and repository allowlists are configured on the controller and local helper</p></div></div><div class="panel-body">${state.data.assets.map((asset) => `<div class="setting-row"><span>${escapeHTML(asset.id)}</span><div>${asset.allowed_packages.map((name) => `<span class="policy-chip">${escapeHTML(name)}</span>`).join("")}<div class="cell-sub">Origins: ${asset.allowed_origins.map(escapeHTML).join(", ")}</div></div></div>`).join("")}</div></section><div class="flow-note"><span class="flow-icon" aria-hidden="true">⚙</span><span>Workspace policies are managed in your controller and root-owned helper configuration. Changes take effect when those services restart.</span></div>`;
+    <section class="panel wide-panel"><div class="panel-title"><div><h2>Server package policies</h2><p>Package and repository allowlists are configured on the controller and local helper</p></div></div><div class="panel-body">${state.data.assets.map((asset) => `<div class="setting-row"><span>${escapeHTML(asset.display_name || asset.id)}</span><div>${asset.managed === false ? '<span class="policy-chip">Monitoring only</span>' : ""}${asset.allowed_packages.map((name) => `<span class="policy-chip">${escapeHTML(name)}</span>`).join("")}<div class="cell-sub">${asset.managed === false ? "Remediation enrollment required" : `Origins: ${asset.allowed_origins.map(escapeHTML).join(", ")}`}</div></div></div>`).join("")}</div></section><div class="flow-note"><span class="flow-icon" aria-hidden="true">⚙</span><span>Workspace policies are managed in your controller and root-owned helper configuration. Changes take effect when those services restart.</span></div>`;
 }
 
 function openDrawer(kind, id) {
@@ -346,6 +349,14 @@ function openDrawer(kind, id) {
   document.body.style.overflow = "hidden";
   renderDrawer();
   $("#close-drawer").focus();
+  if (kind === "finding") {
+    api(`/api/findings/${encodeURIComponent(id)}`).then((response) => {
+      if (state.drawer?.kind === "finding" && state.drawer.id === id) {
+        state.drawer.detail = response.finding;
+        renderDrawer();
+      }
+    }).catch((error) => toast(error.message));
+  }
 }
 
 function closeDrawer() {
@@ -367,12 +378,12 @@ function renderDrawer() {
   const item = finding || job;
   const active = job && ["pending", "leased", "verifying"].includes(job.state);
   const fields = [
-    ["Asset", item.target_id],
+    ["Asset", item.target_name || item.target_id],
     ["Package", item.package],
     ["Installed version", finding?.installed_version || job?.from_version],
     ["Repository candidate", finding?.candidate_version || job?.to_version || "Awaiting inventory"]
   ];
-  $("#drawer-content").innerHTML = `${finding ? severityBadge(finding.severity) : jobBadge(job.state)}<h2 id="drawer-title">${escapeHTML(item.cve)}</h2><p class="detail-description">${escapeHTML(finding?.description || job?.result?.detail || "A package vulnerability detected in the server inventory.")}</p>
+  $("#drawer-content").innerHTML = `${finding ? severityBadge(finding.severity) : jobBadge(job.state)}<h2 id="drawer-title">${escapeHTML(item.cve)}</h2><p class="detail-description">${escapeHTML(selection.detail?.description || finding?.description || job?.result?.detail || "A package vulnerability detected in the server inventory.")}</p>
     <section class="detail-section"><h3>Affected software</h3><dl class="detail-grid">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHTML(value || "Unavailable")}</dd></div>`).join("")}</dl></section>
     <section class="detail-section"><h3>Remediation plan</h3><div class="version-box"><p><span>Procedure</span><strong>Validated package update</strong></p><p><span>Package source</span><strong>${escapeHTML(finding?.source_package || item.package)}</strong></p><p><span>Trust boundary</span><strong>${escapeHTML(finding?.repository_origin || "Local repository policy")}</strong></p></div><ul class="steps"><li>Match the exact vendor advisory and fixed version</li><li>Recheck the server and simulate package changes</li><li>Install through the restricted local helper</li><li>Check runtime health and verify with Wazuh</li></ul></section>
     ${job ? `<section class="detail-section"><h3>Job progress</h3>${jobBadge(job.state)}<div class="job-progress">${[0, 1, 2, 3].map((index) => `<span class="${job.state === "succeeded" ? "finished" : index <= ({ pending: 0, leased: 1, verifying: 2 }[job.state] ?? -1) ? "done" : ""}"></span>`).join("")}</div><p class="detail-notice">${escapeHTML(job.result?.detail || "The job is waiting for an authenticated server connector.")}</p></section>` : ""}
@@ -410,7 +421,7 @@ async function queueFixes(ids) {
 
 function exportCSV() {
   const rows = [
-    ["CVE", "Severity", "Package", "Installed version", "Asset", "Status"], ...filteredFindings().map((item) => [item.cve, item.severity, item.package, item.installed_version, item.target_id, item.job_state || "detected"])
+    ["CVE", "Severity", "Package", "Installed version", "Asset", "Status"], ...filteredFindings().map((item) => [item.cve, item.severity, item.package, item.installed_version, item.target_name || item.target_id, item.job_state || "detected"])
   ];
   const cell = (value) => {
     let text = String(value ?? "");
@@ -514,5 +525,7 @@ window.addEventListener("hashchange", () => {
 state.page = pages[location.hash.slice(1)] ? location.hash.slice(1) : "vulnerabilities";
 refresh();
 setInterval(() => {
-  if (state.data && document.visibilityState === "visible") refresh();
+  const activeJobs = state.data?.jobs.some((job) => ["pending", "leased", "verifying"].includes(job.state));
+  const interval = activeJobs ? 3000 : 15000;
+  if (state.data && document.visibilityState === "visible" && Date.now() - lastRefreshed >= interval) refresh();
 }, 3000);
