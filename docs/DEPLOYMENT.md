@@ -83,7 +83,9 @@ from the configured local peer UID. It creates a root-owned socket with the
 connector's group and restrictive permissions. Its privileged access is needed
 for package installation and configured service restart. The connector sends
 no generic command to the helper. Start the helper before the connector.
-A stale socket requires inspection before removal and service restart.
+The helper unit owns its systemd runtime directory so normal service stops clean
+up the socket before restart. A stale socket outside that lifecycle requires
+inspection before removal and service restart.
 
 ## Automatic repair behavior
 
