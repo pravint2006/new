@@ -1,0 +1,14 @@
+{
+  "target": {
+    "id": "ubuntu-test-01",
+    "wazuh_agent_id": "001",
+    "os": "ubuntu",
+    "os_version": "24.04",
+    "arch": "amd64",
+    "allowed_packages": ["curl"],
+    "allowed_origins": ["Ubuntu"],
+    "health_command": ["/usr/local/libexec/remediator-health"],
+    "restart_services": [],
+    "allow_reboot": false
+  }
+}
