@@ -1878,3 +1878,20 @@ input[type=checkbox]:checked:after {
 .overview-ranking li + li { border-top: 1px solid #e4e8f1; }
 .overview-ranking strong { overflow-wrap: anywhere; }
 .overview-count { font-variant-numeric: tabular-nums; font-weight: 650; }
+
+.severity-bar-row .cve-link { text-align: left; justify-self: start; }
+.severity-bar-row .cve-link:disabled { color: var(--muted, #536078); }
+.overview-filter-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 24px;
+  background: #f4f2ff;
+  border-bottom: 1px solid #e4e8f1;
+}
+.overview-events small { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .overview-events li { grid-template-columns: minmax(0, 1fr) auto; }
+  .overview-events li > div { grid-column: 1 / -1; }
+}

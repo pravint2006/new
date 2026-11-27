@@ -16,6 +16,7 @@ const state = {
   filters: {
     search: "",
     exactPackage: false,
+    blocker: "",
     severity: "all",
     asset: null,
     status: "all"
@@ -260,6 +261,7 @@ function vulnerabilityPage() {
       <label class="select-wrap"><select id="severity-filter" aria-label="Filter severity">${["all", "Critical", "High", "Medium", "Low", "Unknown"].map((item) => `<option value="${item}" ${f.severity === item ? "selected" : ""}>${item === "all" ? "All severities" : item}</option>`).join("")}</select></label>
       <label class="select-wrap"><select id="asset-filter" aria-label="Filter asset"><option value="all">All assets</option>${state.data.assets.map((asset) => `<option value="${escapeHTML(asset.id)}" ${f.asset === asset.id ? "selected" : ""}>${escapeHTML(asset.display_name || asset.id)}</option>`).join("")}</select></label>
       <label class="select-wrap"><select id="status-filter" aria-label="Filter status">${[["all", "All statuses"], ["ready", "Ready for checks"], ["active", "In progress"], ["review", "Needs review"]].map(([value, label]) => `<option value="${value}" ${f.status === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><span class="filter-label">Updated from Wazuh</span></div>
+    ${f.blocker ? `<div class="overview-filter-note"><span><strong>Remediation blocker</strong> · ${escapeHTML(f.blocker)}</span><button class="button secondary" data-action="clear-blocker">Clear filter</button></div>` : ""}
     <div class="table-wrap"><table class="vuln-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select eligible findings on this page"></th><th>Severity</th><th>Vulnerability</th><th>Affected package</th><th>Asset</th><th>Status</th><th>Action</th></tr></thead><tbody id="finding-rows"></tbody></table><div id="finding-empty" hidden></div></div>
     <div class="table-footer"><span id="finding-count"></span><label class="page-size">Rows per page <select id="page-size" aria-label="Rows per page">${[10, 25, 50, 100].map((size) => `<option value="${size}" ${state.pageSize === size ? "selected" : ""}>${size}</option>`).join("")}</select></label><div class="pagination" id="pagination"></div></div></section>
     <div class="flow-note"><span class="flow-icon" aria-hidden="true">✧</span><span><strong>Every fix follows the same guardrails.</strong> Vendor matching, repository validation, restricted execution, and fresh Wazuh verification.</span></div>`;
@@ -272,7 +274,7 @@ function filteredFindings() {
     const text = `${item.cve} ${item.package} ${item.target_id} ${item.target_name || ""} ${item.description || ""}`.toLowerCase();
     const active = ["pending", "leased", "verifying"].includes(item.job_state);
     const matchesSearch = f.exactPackage ? item.package === f.search : !query || text.includes(query);
-    return matchesSearch && (f.severity === "all" || item.severity === f.severity) &&
+    return matchesSearch && (!f.blocker || (!item.can_fix && item.reason === f.blocker)) && (f.severity === "all" || item.severity === f.severity) &&
       (f.asset === "all" || item.target_id === f.asset) &&
       (f.status === "all" || (f.status === "ready" && item.can_fix) || (f.status === "active" && active) || (f.status === "review" && !item.can_fix && !active));
   });
@@ -339,9 +341,9 @@ function overviewPage() {
     [severity, state.data.findings.filter((item) => item.severity === severity).length]);
   const maximum = Math.max(1, ...counts.map((item) => item[1]));
   const bars = counts.map(([severity, count]) => `
-    <div class="severity-bar-row"><span>${severity}</span>
+    <div class="severity-bar-row"><button class="cve-link" data-overview-severity="${severity}" aria-label="View ${severity.toLowerCase()} findings" ${count ? "" : "disabled"}>${severity}</button>
       <progress class="severity-progress" max="${maximum}" value="${count}" aria-label="${severity} findings"></progress>
-      <strong>${count}</strong></div>`).join("");
+      <strong>${count.toLocaleString()}</strong></div>`).join("");
   const priorities = state.data.findings.slice(0, 4).map((item) => `
     <li>${severityBadge(item.severity)}<div><strong>${escapeHTML(item.cve)}</strong>
       <small>${escapeHTML(item.package)} · ${escapeHTML(item.target_name || item.target_id)}</small></div>
@@ -351,7 +353,7 @@ function overviewPage() {
       <p>Current active findings from Wazuh</p></div></div><div class="panel-body">${bars}</div></section>
     <section class="panel"><div class="panel-title"><div><h2>Priority findings</h2><p>Highest-severity findings first</p></div></div>
       <div class="panel-body">${priorities ? `<ul class="priority-list">${priorities}</ul>` : empty("No active exposure", "Your latest inventory contains no active findings.")}</div></section></div>
-    ${overviewBreakdowns()}`;
+    ${overviewOperations()}${overviewBreakdowns()}`;
 }
 
 function overviewReadiness() {
@@ -379,6 +381,38 @@ function overviewReadiness() {
       <div><dt>Planner</dt><dd>${escapeHTML(settings.selection)}${settings.selection === "AI assisted" && settings.model ? `<small>${escapeHTML(settings.model)}</small>` : ""}</dd></div>
       <div><dt>Last Wazuh sync</dt><dd>${escapeHTML(date(sync.last_success))}</dd></div>
     </dl></section>`;
+}
+
+function overviewOperations() {
+  const {findings, activity, jobs, assets} = state.data;
+  const blockers = new Map();
+  for (const finding of findings) {
+    if (!finding.can_fix && finding.reason) {
+      blockers.set(finding.reason, (blockers.get(finding.reason) || 0) + 1);
+    }
+  }
+  const blockerRows = [...blockers.entries()].sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => `<li><span>${escapeHTML(reason)}</span>
+      <strong class="overview-count">${count.toLocaleString()}</strong>
+      <button class="button secondary" data-overview-blocker="${escapeHTML(reason)}" aria-label="View findings: ${escapeHTML(reason)}">View</button></li>`).join("");
+  const assetNames = new Map(assets.map((asset) => [asset.id, asset.display_name || asset.id]));
+  const jobsById = new Map(jobs.map((job) => [job.id, job]));
+  const activityRows = activity.slice(0, 5).map((event) => {
+    const job = jobsById.get(event.job_id);
+    return `<li><div><strong>${escapeHTML(assetNames.get(event.target_id) || event.target_id)}${job ? ` · ${escapeHTML(job.package)}` : ""}</strong>
+      <small>${escapeHTML(relative(event.created_at))} · ${escapeHTML(event.detail)}</small></div>
+      ${jobBadge(event.state)}${job ? `<button class="button secondary" data-job="${escapeHTML(job.id)}">Inspect</button>` : ""}</li>`;
+  }).join("");
+  return `<div class="overview-grid overview-breakdowns">
+    <section class="panel"><div class="panel-title"><div><h2>Remediation blockers</h2><p>Primary reason recorded per finding</p></div></div>
+      ${blockerRows ? `<ul class="overview-ranking">${blockerRows}</ul>`
+        : empty(findings.length ? "No recorded blockers" : "No findings to assess",
+          findings.length ? "Eligible findings still need a vendor and repository check." : "Blockers appear once Wazuh supplies findings.")}</section>
+    <section class="panel"><div class="panel-title"><div><h2>Recent remediation activity</h2><p>Latest events from the audit log</p></div>
+      <button class="button secondary" data-page="activity">Activity log</button></div>
+      ${activityRows ? `<ul class="overview-ranking overview-events">${activityRows}</ul>`
+        : empty("No remediation activity yet", "Queued, installed, and verified updates will appear here.")}</section>
+    </div>`;
 }
 
 function overviewBreakdowns() {
@@ -557,15 +591,22 @@ document.addEventListener("click", (event) => {
     state.pageNumber = Number(button.dataset.pagination);
     renderRows();
   }
-  if (button.dataset.asset || button.dataset.overviewPackage) {
+  if (button.dataset.asset || button.dataset.overviewPackage || button.dataset.overviewSeverity || button.dataset.overviewBlocker) {
     state.filters.asset = button.dataset.asset || "all";
     state.filters.search = button.dataset.overviewPackage || "";
     state.filters.exactPackage = Boolean(button.dataset.overviewPackage);
-    state.filters.severity = "all";
+    state.filters.severity = button.dataset.overviewSeverity || "all";
+    state.filters.blocker = button.dataset.overviewBlocker || "";
     state.filters.status = "all";
     state.selected.clear();
     state.pageNumber = 1;
     navigate("vulnerabilities");
+  }
+  if (button.dataset.action === "clear-blocker") {
+    state.filters.blocker = "";
+    state.pageNumber = 1;
+    paint();
+    $("#finding-search").focus();
   }
   if (button.dataset.action === "choose-agent") {
     state.filters.asset = null;
