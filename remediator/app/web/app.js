@@ -16,7 +16,7 @@ const state = {
   filters: {
     search: "",
     severity: "all",
-    asset: "all",
+    asset: null,
     status: "all"
   },
   pageNumber: 1,
@@ -205,11 +205,18 @@ function paint() {
   $("#last-synced").textContent = `SQLite · Last synchronized ${relative(state.data.sync.last_success)}`;
   $("#fix-selected").hidden = state.page !== "vulnerabilities";
   $("#history-button").hidden = state.page === "remediations";
+  if (state.filters.asset !== null && state.filters.asset !== "all" && !state.data.assets.some((asset) => asset.id === state.filters.asset)) {
+    state.filters.asset = null;
+    state.selected.clear();
+    state.pageNumber = 1;
+  }
   const content = $("#content");
   if (state.page === "vulnerabilities") {
     content.innerHTML = vulnerabilityPage();
-    attachFilters();
-    renderRows();
+    if (state.filters.asset !== null) {
+      attachFilters();
+      renderRows();
+    }
   } else if (state.page === "overview") content.innerHTML = overviewPage();
   else if (state.page === "assets") content.innerHTML = assetsPage();
   else if (state.page === "remediations") content.innerHTML = remediationsPage();
@@ -227,16 +234,33 @@ function paint() {
   if ($(".table-wrap")) $(".table-wrap").scrollLeft = tableScroll;
 }
 
+function agentPicker() {
+  const counts = new Map(state.data.assets.map((asset) => [asset.id, {Critical: 0, High: 0}]));
+  state.data.findings.forEach((item) => {
+    const count = counts.get(item.target_id);
+    if (count && Object.hasOwn(count, item.severity)) count[item.severity]++;
+  });
+  return `${stats()}<section class="panel"><div class="panel-title"><div><h2>Vulnerabilities by agent</h2><p>Select a server to browse its findings.</p></div><button class="button secondary" data-asset="all">View all findings</button></div>
+    <div class="agent-grid">${state.data.assets.map((asset) => `<article class="asset-card">
+      <div class="asset-card-top"><span class="server-symbol" aria-hidden="true">▤</span><span class="state-badge status-muted">Agent ${escapeHTML(asset.agent_id || asset.id)}</span></div>
+      <h3>${escapeHTML(asset.display_name || asset.id)}</h3><p class="asset-meta">${escapeHTML(asset.os)} ${escapeHTML(asset.os_version)}</p>
+      <dl><div><dt>Active findings</dt><dd>${asset.vulnerabilities}</dd></div><div><dt>Critical / High</dt><dd>${counts.get(asset.id).Critical} / ${counts.get(asset.id).High}</dd></div></dl>
+      <button class="button primary" data-asset="${escapeHTML(asset.id)}">View vulnerabilities</button></article>`).join("") || empty("No agents discovered", "Agents appear after Wazuh indexes their inventory.")}</div></section>`;
+}
+
 function vulnerabilityPage() {
   const f = state.filters;
+  if (f.asset === null) return agentPicker();
+  const asset = state.data.assets.find((item) => item.id === f.asset);
+  const count = asset ? asset.vulnerabilities : state.data.findings.length;
   return `${stats()}
-    <section class="panel"><div class="panel-title"><div><h2>All vulnerabilities <span class="title-count">${state.data.findings.length} findings</span></h2><p>Detected across your connected servers</p></div><button class="subtle-action" data-action="export">Export CSV</button></div>
+    <section class="panel"><div class="panel-title"><div><h2>${asset ? escapeHTML(asset.display_name || asset.id) : "All vulnerabilities"} <span class="title-count">${count} findings</span></h2><p>Browse findings, then select Next to continue.</p></div><div class="agent-actions"><button class="button secondary" data-action="choose-agent">Choose agent</button><button class="subtle-action" data-action="export">Export CSV</button></div></div>
     <div class="filters"><label class="search"><span aria-hidden="true">⌕</span><input id="finding-search" type="search" aria-label="Search vulnerabilities" placeholder="Search CVE, package, or asset…" value="${escapeHTML(f.search)}"></label>
       <label class="select-wrap"><select id="severity-filter" aria-label="Filter severity">${["all", "Critical", "High", "Medium", "Low", "Unknown"].map((item) => `<option value="${item}" ${f.severity === item ? "selected" : ""}>${item === "all" ? "All severities" : item}</option>`).join("")}</select></label>
       <label class="select-wrap"><select id="asset-filter" aria-label="Filter asset"><option value="all">All assets</option>${state.data.assets.map((asset) => `<option value="${escapeHTML(asset.id)}" ${f.asset === asset.id ? "selected" : ""}>${escapeHTML(asset.display_name || asset.id)}</option>`).join("")}</select></label>
       <label class="select-wrap"><select id="status-filter" aria-label="Filter status">${[["all", "All statuses"], ["ready", "Ready for checks"], ["active", "In progress"], ["review", "Needs review"]].map(([value, label]) => `<option value="${value}" ${f.status === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><span class="filter-label">Updated from Wazuh</span></div>
     <div class="table-wrap"><table class="vuln-table"><thead><tr><th><input type="checkbox" id="select-all" aria-label="Select eligible findings on this page"></th><th>Severity</th><th>Vulnerability</th><th>Affected package</th><th>Asset</th><th>Status</th><th>Action</th></tr></thead><tbody id="finding-rows"></tbody></table><div id="finding-empty" hidden></div></div>
-    <div class="table-footer"><span id="finding-count"></span><div class="pagination" id="pagination"></div></div></section>
+    <div class="table-footer"><span id="finding-count"></span><label class="page-size">Rows per page <select id="page-size" aria-label="Rows per page">${[10, 25, 50, 100].map((size) => `<option value="${size}" ${state.pageSize === size ? "selected" : ""}>${size}</option>`).join("")}</select></label><div class="pagination" id="pagination"></div></div></section>
     <div class="flow-note"><span class="flow-icon" aria-hidden="true">✧</span><span><strong>Every fix follows the same guardrails.</strong> Vendor matching, repository validation, restricted execution, and fresh Wazuh verification.</span></div>`;
 }
 
@@ -253,6 +277,7 @@ function filteredFindings() {
 }
 
 function renderRows() {
+  if (!$("#finding-rows")) return;
   const findings = filteredFindings();
   const totalPages = Math.max(1, Math.ceil(findings.length / state.pageSize));
   state.pageNumber = Math.min(state.pageNumber, totalPages);
@@ -266,7 +291,7 @@ function renderRows() {
     <td>${findingBadge(item)}</td><td><button class="row-action" data-finding="${escapeHTML(item.id)}">${item.can_fix ? "Review & fix" : "View details"}</button></td></tr>`).join("");
   $("#finding-empty").hidden = findings.length > 0;
   $("#finding-empty").innerHTML = empty(state.data.findings.length ? "No matching findings" : "Your workspace is clear", state.data.findings.length ? "Try another search or adjust your filters." : state.data.sync.last_success ? "No active vulnerabilities were returned by the latest Wazuh inventory query." : "Findings will appear when the controller synchronizes with Wazuh.");
-  $("#finding-count").textContent = `Showing ${findings.length ? start + 1 : 0}–${Math.min(start + state.pageSize, findings.length)} of ${findings.length} findings`;
+  $("#finding-count").textContent = `Showing ${findings.length ? start + 1 : 0}–${Math.min(start + state.pageSize, findings.length)} of ${findings.length} findings · Page ${state.pageNumber} of ${totalPages}`;
   const pageNumbers = Array.from({length: totalPages}, (_, index) => index + 1)
     .filter((number) => number === 1 || number === totalPages || Math.abs(number - state.pageNumber) <= 1);
   const pageButtons = pageNumbers.map((number) => {
@@ -284,9 +309,14 @@ function renderRows() {
 }
 
 function attachFilters() {
+  $("#page-size").addEventListener("change", (event) => {
+    state.pageSize = Number(event.target.value);
+    state.pageNumber = 1;
+    renderRows();
+  });
   $("#finding-search").addEventListener("input", (event) => { state.filters.search = event.target.value; state.pageNumber = 1; renderRows(); });
   for (const [id, key] of [["severity-filter", "severity"], ["asset-filter", "asset"], ["status-filter", "status"]]) {
-    document.getElementById(id).addEventListener("change", (event) => { state.filters[key] = event.target.value; state.pageNumber = 1; renderRows(); });
+    document.getElementById(id).addEventListener("change", (event) => { state.filters[key] = event.target.value; state.pageNumber = 1; if (key === "asset") { state.selected.clear(); paint(); } else renderRows(); });
   }
   $("#select-all").addEventListener("change", (event) => {
     filteredFindings().slice((state.pageNumber - 1) * state.pageSize, state.pageNumber * state.pageSize).filter((item) => item.can_fix).forEach((item) => {
@@ -478,8 +508,18 @@ document.addEventListener("click", (event) => {
   }
   if (button.dataset.asset) {
     state.filters.asset = button.dataset.asset;
+    state.filters.search = "";
+    state.filters.severity = "all";
+    state.filters.status = "all";
+    state.selected.clear();
     state.pageNumber = 1;
     navigate("vulnerabilities");
+  }
+  if (button.dataset.action === "choose-agent") {
+    state.filters.asset = null;
+    state.selected.clear();
+    state.pageNumber = 1;
+    paint();
   }
   if (button.dataset.action === "export") exportCSV();
   if (button.dataset.action === "view-remediations") navigate("remediations");
@@ -519,6 +559,7 @@ $("#lock-button").addEventListener("click", () => {
   }
   state.token = "";
   state.data = null;
+  state.filters.asset = null;
   dashboardEtag = null;
   state.selected.clear();
   closeDrawer();

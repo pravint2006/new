@@ -1841,3 +1841,12 @@ input[type=checkbox]:checked:after {
   text-overflow: ellipsis;
   vertical-align: middle;
 }
+
+/* Agent-first vulnerability browsing. */
+.agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px; padding: 24px; }
+.agent-grid .asset-card { min-width: 0; }
+.agent-grid h3, .agent-grid .asset-meta { overflow-wrap: anywhere; }
+.agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.page-size { display: flex; align-items: center; gap: 8px; }
+.page-size select { padding: 6px 10px; border: 1px solid #dde2ef; border-radius: 6px; color: inherit; background: white; }
+.table-footer { flex-wrap: wrap; gap: 12px; }

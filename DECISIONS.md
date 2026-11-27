@@ -99,3 +99,5 @@
 - Reduce table descriptions to 120 characters; keep complete text in the authenticated detail endpoint to cut initial inventory transfer.
 - Authenticate conditional dashboard requests before returning an ETag match; retain data only in tab memory and discard validators on lock.
 - Show connecting feedback, disable duplicate refreshes, and bound browser requests to 30 seconds so slow connections have visible progress and retry.
+
+- Open vulnerability browsing with agent cards and scoped counts; preserve an explicit all-findings view, clear selections when switching agents, and offer 10/25/50/100 rows per page.
