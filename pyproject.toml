@@ -9,6 +9,9 @@ description = "Policy-controlled automatic vulnerability remediation"
 requires-python = ">=3.12"
 dependencies = []
 
+[project.scripts]
+remediator = "remediator.app.cli:main"
+
 [project.optional-dependencies]
 dev = ["ruff>=0.9,<1"]
 

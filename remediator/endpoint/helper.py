@@ -127,19 +127,24 @@ def make_helper(config_path, socket_path, uid, gid):
     return server
 
 
-def main():
+def run_helper(config_path, socket_path, uid, gid):
+    """Run the privileged local service using its independently trusted policy."""
+    server = make_helper(config_path, socket_path, uid, gid)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        Path(socket_path).unlink(missing_ok=True)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--socket", required=True)
     parser.add_argument("--uid", required=True, type=int)
     parser.add_argument("--gid", required=True, type=int)
-    args = parser.parse_args()
-    server = make_helper(args.config, args.socket, args.uid, args.gid)
-    try:
-        server.serve_forever()
-    finally:
-        server.server_close()
-        Path(args.socket).unlink(missing_ok=True)
+    args = parser.parse_args(argv)
+    run_helper(args.config, args.socket, args.uid, args.gid)
 
 
 if __name__ == "__main__":

@@ -72,8 +72,8 @@ helper and connector unit files. The helper's command is equivalent to this
 invocation, using the actual numeric values.
 
 ```sh
-/opt/remediator/venv/bin/python -m remediator.endpoint.helper \
-  --config /etc/remediator/helper.json \
+/opt/remediator/venv/bin/python -m remediator \
+  --config /etc/remediator/helper.json helper \
   --socket /run/remediator/helper.sock \
   --uid CONNECTOR_UID --gid CONNECTOR_GID
 ```

@@ -49,3 +49,13 @@
   silent TLS client cannot block the controller's accepting thread.
 - Redact lease credentials from CLI output and ignore SQLite WAL/SHM sidecars
   as well as the primary databases to protect runtime state from commits.
+
+- User requested post-sprint consolidation. Publish one remediator command for
+  demo, controller, connector, helper, and inspection, sharing the existing runtime.
+- Remove temporary sprint test fallbacks and integration skips so the merged
+  application must be present for its tests to pass.
+- Retire only clean, fully merged sprint worktrees. Preserve sprint branches and
+  committed handoffs so their work remains recoverable in the single main checkout.
+- Deliver a self-contained Python zipapp as dist/remediator.pyz so the user can
+  copy and run one application file with the existing role and privilege model.
+  The archive includes only Python application sources and uses no new runtime dependency.

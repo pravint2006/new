@@ -113,7 +113,7 @@ opened. Every branch passed its own test and lint checks before handoff.
 
 ## Final verification
 
-- 107 tests pass on the merged implementation, including adversarial inputs,
+- 114 tests pass on the consolidated implementation, including adversarial inputs,
   transactional deduplication, concurrent leases, crash/replay recovery,
   authenticated transport, patch matching, and post-install verification.
 - Ruff E4/E7/E9/F, Python compilation, shell syntax, example configuration,
@@ -137,3 +137,13 @@ were not supplied. Live Wazuh synchronization, model inference, package installs
 and service restarts therefore remain unverified. The current pilot stops on
 reboot requirements, dependency-changing upgrades, and failures requiring a
 specific recovery procedure. It is a tested implementation for pilot deployment.
+
+## Application consolidation
+
+The shared remediator command now starts the demo, controller, connector, local
+helper, and job inspection. Source execution through python -m remediator and
+installation as a console command use the same launcher. scripts/build.py emits
+a single-file dist/remediator.pyz distribution containing application code.
+Tests require the actual merged modules and execute both source and archive
+entry points. Clean, fully merged temporary worktrees were removed after
+verification, with all five sprint branches and handoffs preserved in Git.

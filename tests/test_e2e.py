@@ -1,22 +1,19 @@
-"""The integration demonstration uses actual production modules after assembly."""
+"""Exercise the complete application through its shared command."""
 
-import importlib.util
+import json
+import subprocess
+import sys
 import unittest
 
 
-def assembled():
-    try:
-        return all(importlib.util.find_spec(name) is not None for name in (
-            "remediator.core.store", "remediator.endpoint.connector", "remediator.ai.selector", "remediator.integrations.vendor"))
-    except ModuleNotFoundError:
-        return False
-
 
 class EndToEndTests(unittest.TestCase):
-    @unittest.skipUnless(assembled(), "Requires assembled sprint modules")
     def test_real_tls_connector_and_controller_verify_one_simulated_repair(self):
-        from remediator.app.demo import run_demo
-        result = run_demo()
+        completed = subprocess.run(
+            [sys.executable, "-m", "remediator", "demo"],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        result = json.loads(completed.stdout)
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["installations"], 1)
         self.assertEqual(result["transport"], "verified HTTPS")

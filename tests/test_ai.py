@@ -1,28 +1,15 @@
-"""Adversarial selection tests, independent of other sprint implementations."""
+"""Adversarial selection tests against the integrated application."""
 
 from copy import deepcopy
-import importlib
 import json
-import sys
 import threading
 import time
-import types
 import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
-try:
-    import remediator.core.models  # noqa: F401
-except ModuleNotFoundError:
-    models = types.ModuleType("remediator.core.models")
-    for name in ("validate_evidence", "validate_finding", "validate_plan"):
-        setattr(models, name, deepcopy)
-    with patch.dict(sys.modules, {"remediator.core": types.ModuleType("remediator.core"),
-                                  "remediator.core.models": models}):
-        selector = importlib.import_module("remediator.ai.selector")
-else:
-    selector = importlib.import_module("remediator.ai.selector")
+from remediator.ai import selector
 
 
 def objects():

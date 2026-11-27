@@ -1,4 +1,4 @@
-"""Standalone app tests use scoped contract doubles for other owners' modules."""
+"""Controller and transport tests use scoped mocks for component boundaries."""
 
 from copy import deepcopy
 import http.client

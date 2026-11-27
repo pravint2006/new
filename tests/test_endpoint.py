@@ -1,7 +1,5 @@
 """Endpoint tests inject command and network implementations, never patch the host."""
 
-import copy
-import importlib
 import io
 import json
 import os
@@ -11,32 +9,9 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-
-# Standalone sprint testing uses only in-memory contract doubles. On integration
-# the actual core package is imported and all endpoint tests use its validators.
-try:
-    importlib.import_module("remediator.core.models")
-except ModuleNotFoundError:
-    models = types.ModuleType("remediator.core.models")
-    for name in ("validate_target", "validate_inventory", "validate_result"):
-        setattr(models, name, copy.deepcopy)
-    policy = types.ModuleType("remediator.core.policy")
-
-    def validate_plan_for_target(plan, target, now=None):
-        if not isinstance(plan, dict) or plan.get("target_id") != target["id"]:
-            raise ValueError("invalid plan")
-        if plan.get("procedure") != "apt.security_update" or plan.get("package") not in target["allowed_packages"]:
-            raise ValueError("invalid operation")
-        return None
-
-    policy.validate_plan_for_target = validate_plan_for_target
-    sys.modules["remediator.core"] = types.ModuleType("remediator.core")
-    sys.modules["remediator.core.models"] = models
-    sys.modules["remediator.core.policy"] = policy
 
 from remediator.endpoint.connector import Connector
 from remediator.endpoint.executor import AptExecutor, _bounded_run

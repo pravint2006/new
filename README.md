@@ -18,7 +18,7 @@ On a Linux host with Python 3.12, `dpkg`, and `openssl` available, run from the
 checkout directory.
 
 ```sh
-python3 -m remediator.app.demo
+python3 -m remediator demo
 ```
 
 The demonstration uses the real planner, SQLite store, TLS server, connector,
@@ -26,6 +26,27 @@ verification controller, and vendor evidence-file reader. External Wazuh and
 endpoint behavior are simulated. It creates a temporary certificate and database,
 uses loopback HTTPS, and verifies exactly one simulated repair. Host packages
 and services are untouched. It needs no external network, root, or credentials.
+
+## Run as a single file
+
+Build the complete application into one executable Python archive.
+
+```sh
+python3 scripts/build.py
+python3 dist/remediator.pyz demo
+```
+
+Copy `dist/remediator.pyz` to a server and use its shared commands. Python 3.12
+and the OS tools listed in the deployment guide are required on that server.
+Supply each role's configuration and secrets externally.
+
+```sh
+python3 /opt/remediator/remediator.pyz serve --config /etc/remediator/controller.json
+python3 /opt/remediator/remediator.pyz connector --config /etc/remediator/endpoint.json
+```
+
+The archive contains application Python code. All roles, including `helper`,
+are available through this file. The installed package offers the same commands.
 
 ## Install and verify
 
@@ -38,11 +59,12 @@ python3 -m venv .venv
 python -m pip install '.[dev]'
 python -m unittest discover -s tests -v
 ruff check .
-python -m remediator.app.demo
+remediator demo
 ```
 
 The runtime has no third-party Python dependencies. Ruff is a development tool.
-The installed command works from other directories through `python -m remediator`.
+The installed `remediator` command works from any directory. From a source
+checkout, use `python3 -m remediator` with the same arguments.
 CI runs the tests, lint, demonstration, and installed entry-point check.
 
 ## Configure automatic operation
@@ -56,27 +78,58 @@ connector use the same per-endpoint token.
 On the controller, run with an appropriately protected configuration file.
 
 ```sh
-python -m remediator --config /etc/remediator/controller.json serve
+remediator --config /etc/remediator/controller.json serve
 ```
 
 `serve` accepts connectors over TLS and runs the planning and verification loop.
 For a single controller cycle or local job inspection, use these commands.
 
 ```sh
-python -m remediator --config /etc/remediator/controller.json tick
-python -m remediator --config /etc/remediator/controller.json jobs
+remediator --config /etc/remediator/controller.json tick
+remediator --config /etc/remediator/controller.json jobs
 ```
 
 The endpoint connector runs as an unprivileged service and contacts the local
 root helper over a Unix socket.
 
 ```sh
-python -m remediator --config /etc/remediator/endpoint.json connector
+remediator --config /etc/remediator/endpoint.json connector
 ```
 
 `connector --once` runs a single durable cycle. Relative file paths resolve
 beside their configuration file. Set absolute production database paths in
 service deployments. Job inspection omits lease tokens.
+
+## One application command
+
+All roles use the same installed command and package.
+
+| Command | Purpose |
+| --- | --- |
+| `remediator demo` | Exercise a complete simulated repair over HTTPS |
+| `remediator serve --config FILE` | Run automatic planning, dispatch, and verification |
+| `remediator connector --config FILE` | Connect one managed server to the controller |
+| `remediator helper --config FILE --socket PATH --uid UID --gid GID` | Run the restricted local patch service |
+| `remediator tick --config FILE` | Run one controller cycle |
+| `remediator jobs --config FILE` | Inspect recorded outcomes |
+
+The controller and connector run under dedicated service identities. The helper
+runs with the local privileges needed for package installation and service
+restarts. The supplied service units use this shared entry point.
+
+The package follows the repair flow through these modules.
+
+```text
+remediator/
+  app/            command, configuration, controller, and HTTPS service
+  integrations/   Wazuh ingestion, vendor evidence, and patch planning
+  ai/             validated procedure selection
+  core/           models, policy, and SQLite job history
+  endpoint/       outbound connector and restricted local executor
+```
+
+The test suite imports these production modules directly and always runs the
+integrated repair test. Sprint handoffs are retained in `notes/` as project history.
 
 ## Current support and verification
 

@@ -1,4 +1,4 @@
-"""Command line entry points for controller and unprivileged connector."""
+"""One application command for the controller, connector, helper, and demo."""
 
 import argparse
 import json
@@ -25,15 +25,43 @@ def _controller(config, store):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Automatic vendor-backed vulnerability remediation")
-    parser.add_argument("--config", required=True)
+    parser = argparse.ArgumentParser(
+        prog="remediator", description="Automatic vendor-backed vulnerability remediation",
+    )
+    parser.add_argument("--config", help="Path to the role's JSON configuration")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("serve", "tick", "jobs"):
-        subparsers.add_parser(command)
-    connector_parser = subparsers.add_parser("connector")
+    descriptions = {
+        "serve": "Run the controller and HTTPS service",
+        "tick": "Run one planning and verification cycle",
+        "jobs": "Inspect persisted remediation jobs",
+    }
+    role_parsers = [
+        subparsers.add_parser(command, help=description)
+        for command, description in descriptions.items()
+    ]
+    connector_parser = subparsers.add_parser("connector", help="Run a server's outbound connector")
     connector_parser.add_argument("--once", action="store_true")
+    helper_parser = subparsers.add_parser("helper", help="Run the restricted local patch service")
+    helper_parser.add_argument("--socket", required=True)
+    helper_parser.add_argument("--uid", required=True, type=int)
+    helper_parser.add_argument("--gid", required=True, type=int)
+    subparsers.add_parser("demo", help="Run a complete simulated repair over local HTTPS")
+    for role_parser in [*role_parsers, connector_parser, helper_parser]:
+        role_parser.add_argument("--config", default=argparse.SUPPRESS, help="Path to the role's JSON configuration")
     args = parser.parse_args(argv)
+    if args.command != "demo" and not args.config:
+        parser.error(f"{args.command} requires --config FILE")
+    if args.command == "demo" and args.config:
+        parser.error("demo uses its own temporary configuration")
     try:
+        if args.command == "demo":
+            from .demo import run_demo
+            print(json.dumps(run_demo(), indent=2))
+            return 0
+        if args.command == "helper":
+            from remediator.endpoint.helper import run_helper
+            run_helper(args.config, args.socket, args.uid, args.gid)
+            return 0
         config = load_config(args.config)
         if args.command == "connector":
             if "controller_url" not in config:
