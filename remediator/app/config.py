@@ -101,7 +101,7 @@ def validate_config(config):
     if not isinstance(ai, dict):
         raise ValueError("Invalid AI configuration")
     provider = ai.get("provider", "ollama")
-    if provider not in ("ollama", "openrouter"):
+    if provider not in ("ollama", "openrouter", "nvidia"):
         raise ValueError("Unknown AI provider")
     if provider == "openrouter":
         from remediator.ai.selector import OPENROUTER_MODEL
@@ -111,6 +111,14 @@ def validate_config(config):
         model = ai.setdefault("model", OPENROUTER_MODEL)
         if not isinstance(model, str) or not model.endswith(":free"):
             raise ValueError("OpenRouter requires an explicit free model")
+    elif provider == "nvidia":
+        from remediator.ai.selector import NVIDIA_MODEL
+
+        if ai.get("url") is not None or not ai.get("token_env"):
+            raise ValueError("NVIDIA NIM requires token_env and uses a fixed endpoint")
+        model = ai.setdefault("model", NVIDIA_MODEL)
+        if not isinstance(model, str) or not model:
+            raise ValueError("Configured AI requires a model")
     elif ai.get("url"):
         _url(ai["url"], loopback_http=True)
         if not isinstance(ai.get("model"), str) or not ai["model"]:

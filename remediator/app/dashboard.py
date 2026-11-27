@@ -14,6 +14,7 @@ def public_job(job):
 
 def snapshot(config, store, controller):
     now = int(time.time())
+    ai = config.get("ai", {})
     source = controller.findings_snapshot()
     jobs = store.list_jobs()
     latest_jobs = {}
@@ -79,8 +80,8 @@ def snapshot(config, store, controller):
                      "storage": "SQLite", "error": source["error"]},
             "findings": findings, "assets": assets, "jobs": [public_job(job) for job in reversed(jobs)],
             "activity": store.list_events(),
-            "settings": {"model": config.get("ai", {}).get("model"),
-                         "selection": "AI assisted" if config.get("ai", {}).get("url") or config.get("ai", {}).get("provider") == "openrouter" else "Policy based",
+            "settings": {"model": ai.get("model"),
+                         "selection": "AI assisted" if ai.get("url") or ai.get("provider") in {"openrouter", "nvidia"} else "Policy based",
                          "tick_interval": config.get("tick_interval", 30),
                          "lease_seconds": config.get("lease_seconds", 1200),
                          "verification_timeout": config.get("verification_timeout", 86400)}}

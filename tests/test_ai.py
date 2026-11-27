@@ -127,6 +127,24 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn(self.finding["target_id"], request.data.decode())
         self.assertNotIn("test-key", request.data.decode())
 
+    def test_nvidia_uses_its_fixed_endpoint_and_payload(self):
+        model = selector.Selector(provider="nvidia", token="test-key")
+        model._opener = Opener(json.dumps({"choices": [{
+            "finish_reason": "stop",
+            "message": {"role": "assistant", "content": json.dumps(proposal(self.plan))},
+        }]}).encode())
+        self.assertEqual(model.select(self.finding, self.evidence, self.plan), self.plan)
+        request = model._opener.request
+        self.assertEqual(request.full_url, "https://integrate.api.nvidia.com/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        body = json.loads(request.data)
+        self.assertEqual(body["model"], "nvidia/nemotron-3.5-super-vl-120b-a12b")
+        self.assertEqual(body["reasoning_effort"], "none")
+        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        self.assertNotIn("provider", body)
+        with self.assertRaises(ValueError):
+            selector.Selector(provider="nvidia", token="test-key", url="https://example.com")
+
     def test_openrouter_rejects_paid_model_redirect_target_and_unsafe_output(self):
         for options in ({"model": "provider/paid"}, {"url": "https://example.com"}):
             with self.assertRaises(ValueError):

@@ -298,3 +298,19 @@ HTTPS endpoint and accepts only the original selection. Use synthetic or
 sanitized findings because the request sends the CVE, package, and version
 fields to the hosted model. A failed model response prevents queueing that
 proposal. Existing Ollama configurations still work.
+
+### NVIDIA NIM for planner tests
+
+Use a private NVIDIA API key in the controller environment or its credentials
+file. Configure hosted NVIDIA NIM under the controller's `ai` key:
+
+```json
+"ai": {
+  "provider": "nvidia",
+  "token_env": "NVIDIA_API_KEY"
+}
+```
+
+The default model is `nvidia/nemotron-3.5-super-vl-120b-a12b`. Test on sanitized
+findings. The hosted request contains the CVE, package, and versions. A model
+error blocks that proposal, and model output must match the exact plan.
