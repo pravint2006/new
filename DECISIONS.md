@@ -101,3 +101,6 @@
 - Show connecting feedback, disable duplicate refreshes, and bound browser requests to 30 seconds so slow connections have visible progress and retry.
 
 - Open vulnerability browsing with agent cards and scoped counts; preserve an explicit all-findings view, clear selections when switching agents, and offer 10/25/50/100 rows per page.
+
+- Implement planner/reviewer/verifier as bounded Python agent roles with deterministic safety gates and the existing optional planner selector; this adds independent review without introducing model-generated execution.
+- Run the three isolated module sprints concurrently, then integrate and test them before pushing; keep existing OS/enrollment and execution permissions unchanged.

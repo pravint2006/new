@@ -186,3 +186,18 @@ read-only discovery, and reduced rewrites for unchanged data. Live browser check
 confirmed the stored finding count, observed-system filtering, monitoring-only
 fix blocking, six UI pages, and a 390px mobile layout. SQLite integrity_check
 returned ok. Source security administration access was denied to the reader.
+
+## Parallel agent workflow sprints
+
+Shared interfaces: AGENT_CONTRACTS.md. Run the following three independent
+sprints concurrently, then integrate in order and run the complete suite.
+
+| Sprint | Owner | Work | Done check |
+| --- | --- | --- | --- |
+| Agent 1 | Planner | Resolve evidence, propose immutable validated patch | Unit tests cover valid, deferred and mutated proposals |
+| Agent 2 | Reviewer | Independent deterministic review before enqueue | Unit tests reject stale, mismatched and unauthorized proposals |
+| Agent 3 | Verifier | Independently corroborate installed version and health | Unit tests require endpoint plus Wazuh evidence |
+
+Coordinator wires all three into manual/automatic controller paths, tests
+integration and documents capability limits. No live patches or newly enrolled
+servers as part of this change.
