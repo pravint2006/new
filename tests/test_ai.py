@@ -111,6 +111,35 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
         self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/chat")
 
+    def test_openrouter_requests_free_model_and_strict_schema(self):
+        model = selector.Selector(provider="openrouter", token="test-key")
+        message = {"role": "assistant", "content": json.dumps(proposal(self.plan))}
+        model._opener = Opener(json.dumps({
+            "choices": [{"finish_reason": "stop", "message": message}],
+        }).encode())
+        self.assertEqual(model.select(self.finding, self.evidence, self.plan), self.plan)
+        request = model._opener.request
+        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
+        body = json.loads(request.data)
+        self.assertEqual(body["model"], "nvidia/nemotron-3.5-super-vl:free")
+        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        self.assertTrue(body["provider"]["require_parameters"])
+        self.assertNotIn(self.finding["target_id"], request.data.decode())
+        self.assertNotIn("test-key", request.data.decode())
+
+    def test_openrouter_rejects_paid_model_redirect_target_and_unsafe_output(self):
+        for options in ({"model": "provider/paid"}, {"url": "https://example.com"}):
+            with self.assertRaises(ValueError):
+                selector.Selector(provider="openrouter", token="test-key", **options)
+        model = selector.Selector(provider="openrouter", token="test-key")
+        for finish, result in (("length", proposal(self.plan)),
+                               ("stop", {**proposal(self.plan), "target_version": "999"})):
+            model._opener = Opener(json.dumps({"choices": [{"finish_reason": finish, "message": {
+                "role": "assistant", "content": json.dumps(result),
+            }}]}).encode())
+            with self.assertRaises(RuntimeError):
+                model.select(self.finding, self.evidence, self.plan)
+
     def test_model_generated_commands_and_changed_versions_rejected(self):
         for content in ('{"command":"whoami"}', '```json\n{}\n```',
                         json.dumps({**proposal(self.plan), "target_version": "999"}),

@@ -277,3 +277,24 @@ This update adds independent review; it does not enroll discovered servers,
 add OS support, enable automatic patching, or prove application compatibility.
 Unsupported/discovered hosts stay monitoring-only. A real staging patch and
 application-specific health checks remain required before live automation.
+
+### OpenRouter for planner tests
+
+The planner supports an optional OpenRouter backend with the free NVIDIA
+Nemotron 3.5 Super VL model. Add this to a controller configuration used for
+testing:
+
+```json
+"ai": {
+  "provider": "openrouter",
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "token_env": "OPENROUTER_API_KEY"
+}
+```
+
+Set `OPENROUTER_API_KEY` in the controller environment or its existing private
+credentials file. The adapter requests strict JSON from OpenRouter's fixed
+HTTPS endpoint and accepts only the original selection. Use synthetic or
+sanitized findings because the request sends the CVE, package, and version
+fields to the hosted model. A failed model response prevents queueing that
+proposal. Existing Ollama configurations still work.

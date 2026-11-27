@@ -20,7 +20,10 @@ def _controller(config, store):
         config, store,
         WazuhClient(wazuh["url"], environment(wazuh["username_env"]), environment(wazuh["password_env"]), ca_file=wazuh.get("ca_file")),
         VendorResolver(evidence_file=config.get("evidence_file")),
-        Selector(url=ai.get("url"), model=ai.get("model"), token=environment(ai["token_env"]) if ai.get("token_env") else None),
+        Selector(
+            url=ai.get("url"), model=ai.get("model"), provider=ai.get("provider", "ollama"),
+            token=environment(ai["token_env"]) if ai.get("token_env") else None,
+        ),
     )
 
 

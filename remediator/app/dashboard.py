@@ -80,7 +80,7 @@ def snapshot(config, store, controller):
             "findings": findings, "assets": assets, "jobs": [public_job(job) for job in reversed(jobs)],
             "activity": store.list_events(),
             "settings": {"model": config.get("ai", {}).get("model"),
-                         "selection": "AI assisted" if config.get("ai", {}).get("url") else "Policy based",
+                         "selection": "AI assisted" if config.get("ai", {}).get("url") or config.get("ai", {}).get("provider") == "openrouter" else "Policy based",
                          "tick_interval": config.get("tick_interval", 30),
                          "lease_seconds": config.get("lease_seconds", 1200),
                          "verification_timeout": config.get("verification_timeout", 86400)}}
