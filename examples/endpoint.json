@@ -1,0 +1,20 @@
+{
+  "controller_url": "https://controller.example:8443",
+  "helper_socket": "/run/remediator/helper.sock",
+  "ca_file": "/etc/remediator/tls/controller-ca.pem",
+  "state_path": "../runtime/connector.db",
+  "token_env": "UBUNTU_TEST_01_TOKEN",
+  "poll_interval": 30,
+  "target": {
+    "id": "ubuntu-test-01",
+    "wazuh_agent_id": "001",
+    "os": "ubuntu",
+    "os_version": "24.04",
+    "arch": "amd64",
+    "allowed_packages": ["curl"],
+    "allowed_origins": ["Ubuntu"],
+    "health_command": ["/usr/local/libexec/remediator-health"],
+    "restart_services": [],
+    "allow_reboot": false
+  }
+}

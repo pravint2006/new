@@ -1,0 +1,22 @@
+[Unit]
+Description=Automatic vulnerability remediation controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=remediator-controller
+Group=remediator-controller
+WorkingDirectory=/var/lib/remediator-controller
+EnvironmentFile=/etc/remediator/controller.env
+ExecStart=/opt/remediator/venv/bin/python -m remediator --config /etc/remediator/controller.json serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/remediator-controller
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
