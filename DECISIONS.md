@@ -22,3 +22,30 @@
   servers and multiple cloud providers.
 - Track live installation verification separately from simulated tests so the
   delivered support matrix reflects evidence.
+- Keep connector networking unprivileged and run APT behind a local Unix-socket
+  helper with root-owned configuration and peer-identity checks.
+- Add optional Wazuh confirm_package verification because disappearance of a
+  finding alone cannot prove the endpoint inventory synchronized after repair.
+  Current indexed Wazuh package inventory has no mapped scan_time. An exact
+  old-to-new package version transition can corroborate synchronization when
+  the controller supplies both versions; otherwise require a real timestamp.
+- Make additive helper_socket config and confirm_package APIs integration
+  extensions recorded here. CONTRACTS.md stays frozen after branch launch.
+- Use uv to install development-only Ruff because system Python lacks pip and
+  ensurepip. Runtime and unit tests still use Python's standard library.
+- Use an explicit 1200-second app lease to cover bounded package refresh,
+  preflight, installation and health checks. Store's public default remains 300.
+- The APT pilot records reboot-required and recovery-required outcomes explicitly.
+  Automatic reboot scheduling and application-specific recovery need additional
+  procedures and are not claimed as implemented by a package update alone.
+- Serialize the pilot fleet to one leased or verifying job at a time so the
+  first failed canary prevents subsequent endpoints from receiving jobs.
+- Add local-only restart_services policy and a fixed systemctl restart operation.
+  Require needrestart runtime checks for real repair execution so a replaced
+  library still loaded by a running service cannot be declared repaired.
+- Bound app verification waiting to 24 hours by default. Timeout records failure
+  and keeps fleet dispatch halted instead of implying a successful repair.
+- Defer TLS handshakes to bounded request threads with socket timeouts so a
+  silent TLS client cannot block the controller's accepting thread.
+- Redact lease credentials from CLI output and ignore SQLite WAL/SHM sidecars
+  as well as the primary databases to protect runtime state from commits.

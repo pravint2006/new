@@ -106,5 +106,34 @@ live-environment verification and the credentials still needed for deployment.
 
 ## Status
 
-- Architecture approved. Shared contracts and isolated worktrees are being prepared.
-- Five sprint implementations will proceed independently within tool capacity.
+All five sprint subagents completed and committed their owned modules. Branches
+were merged into main in order 1 through 5. Three subagents ran concurrently
+within the available tool capacity, with the remaining roles starting as slots
+opened. Every branch passed its own test and lint checks before handoff.
+
+## Final verification
+
+- 107 tests pass on the merged implementation, including adversarial inputs,
+  transactional deduplication, concurrent leases, crash/replay recovery,
+  authenticated transport, patch matching, and post-install verification.
+- Ruff E4/E7/E9/F, Python compilation, shell syntax, example configuration,
+  Git whitespace checks, and tracked-file secret checks pass.
+- The controlled HTTPS demo reaches succeeded with exactly one simulated
+  installation, tolerates a silent TLS client, and leaves host packages intact.
+- A clean virtual environment installs the package and runs its CLI and demo
+  from outside the checkout.
+- Live read-only Canonical OSV and Debian tracker queries succeeded. A read-only
+  Ubuntu 24.04 package metadata check confirmed installed/candidate versions,
+  source package mapping, and Ubuntu repository Origin parsing.
+- CONTRACTS.md remains byte-for-byte unchanged from branch creation. Additive
+  integration decisions are documented in DECISIONS.md and sprint handoffs.
+
+## Environment validation still required
+
+The initial adapters cover Ubuntu 22.04/24.04 and Debian 11/12/13, selected because
+the supplied OS list was a placeholder. Other operating systems need adapters.
+Actual Wazuh credentials, a configured model, and a disposable patch endpoint
+were not supplied. Live Wazuh synchronization, model inference, package installs,
+and service restarts therefore remain unverified. The current pilot stops on
+reboot requirements, dependency-changing upgrades, and failures requiring a
+specific recovery procedure. It is a tested implementation for pilot deployment.
