@@ -207,6 +207,7 @@ The package follows the repair flow through these modules.
 remediator/
   app/            command, configuration, controller, and HTTPS service
   integrations/   Wazuh ingestion, vendor evidence, and patch planning
+  agents/         planner, independent reviewer, and post-install verifier
   ai/             validated procedure selection
   core/           models, policy, and SQLite job history
   endpoint/       outbound connector and restricted local executor
@@ -250,3 +251,29 @@ use `dpkg` so distribution package revisions and backported fixes are handled.
 
 The five sprint modules and ownership are recorded in `PLAN.md` and
 `CONTRACTS.md`. Integration decisions are recorded in `DECISIONS.md`.
+
+
+## Three-agent patch workflow
+
+Manual fixes and automatic jobs use the same three bounded Python roles:
+
+1. **Planner** matches vendor evidence and the endpoint's repository candidate,
+   then proposes an exact approved update. The existing optional Ollama selector
+   can confirm that proposal; without model configuration no AI call is made.
+2. **Reviewer** independently rechecks the finding, current endpoint inventory,
+   trusted evidence, version ordering and package policy before a job is queued.
+   A rejected review prevents enqueueing; it cannot override or rewrite a plan.
+3. **Verifier** requires a healthy successful result, newer endpoint inventory,
+   exact installed version, absence of the finding in a fresh complete Wazuh
+   snapshot, and corroboration of the Wazuh package version transition.
+
+The restricted local executor performs installation and its dependency dry run;
+none of the three roles can generate arbitrary commands or grant permissions.
+These roles run within the controller process, not separate security sandboxes.
+Verification runs only after installation reports success. Plans/reviews for a
+single job run in order even though their implementation sprints ran in parallel.
+
+This update adds independent review; it does not enroll discovered servers,
+add OS support, enable automatic patching, or prove application compatibility.
+Unsupported/discovered hosts stay monitoring-only. A real staging patch and
+application-specific health checks remain required before live automation.

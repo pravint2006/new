@@ -201,3 +201,10 @@ sprints concurrently, then integrate in order and run the complete suite.
 Coordinator wires all three into manual/automatic controller paths, tests
 integration and documents capability limits. No live patches or newly enrolled
 servers as part of this change.
+
+
+Agent workflow integration completed: all three role branches merged in order.
+Controller manual and automatic paths now require planner then reviewer before
+queueing, and delegate post-install checks to verifier. Integration checks cover
+rejected reviews, cross-role mutation, inventory changes during planning, and
+fresh Wazuh corroboration. Live systems remain monitoring-only.

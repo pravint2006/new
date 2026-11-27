@@ -1,10 +1,15 @@
 """Automatic planning and independent post-installation verification."""
 
+from copy import deepcopy
 import hashlib
 import json
 import sqlite3
 import threading
 import time
+
+from remediator.agents.planner import PlannerAgent
+from remediator.agents.reviewer import ReviewerAgent
+from remediator.agents.verifier import VerifierAgent
 
 
 def _build_plan(*args, **kwargs):
@@ -19,6 +24,9 @@ class Controller:
         self.wazuh = wazuh
         self.resolver = resolver
         self.selector = selector
+        self.planner = PlannerAgent(resolver, selector, builder=lambda *args, **kwargs: _build_plan(*args, **kwargs))
+        self.reviewer = ReviewerAgent()
+        self.verifier = VerifierAgent(store, wazuh)
         self.stop_event = None
         self._sync_lock = threading.Lock()
         self._source_verified = False
@@ -128,14 +136,18 @@ class Controller:
         inventory = self.store.get_inventory(target["id"])
         if inventory is None:
             return None
-        evidence = self.resolver.resolve(finding, target)
-        plan = _build_plan(finding, target, inventory, evidence, now=now)
+        plan = self.planner.propose(finding, target, inventory, now=now)
         if plan is None:
             return None
-        selected = self.selector.select(finding, evidence, plan)
-        if selected != plan:
-            raise ValueError("Selector changed the independently validated plan")
-        return self.store.enqueue(selected)
+        # Re-read endpoint state after planning: planning/model latency must not
+        # allow a changed repository candidate or installed version through.
+        reviewed = self.reviewer.review(
+            deepcopy(plan), deepcopy(finding), deepcopy(target),
+            self.store.get_inventory(target["id"]), now=now,
+        )
+        if reviewed != plan:
+            raise ValueError("Reviewer changed the independently validated plan")
+        return self.store.enqueue(reviewed)
 
     def remediate(self, finding_id):
         if not isinstance(finding_id, str) or not 0 < len(finding_id) <= 128:
@@ -153,26 +165,4 @@ class Controller:
         return job
 
     def _verify(self, job, target, present, now):
-        result, plan = job.get("result"), job["plan"]
-        if not result or not result.get("success") or not result.get("healthy") or result.get("reboot_required"):
-            return False
-        if result.get("installed_version") != plan["target_version"]:
-            return False
-        identity = (target["id"], plan["cve"], plan["package"])
-        if identity in present:
-            return False
-        inventory = self.store.get_inventory(target["id"])
-        if not inventory:
-            return False
-        stamp = inventory["observed_at"]
-        if stamp <= result["observed_at"] or stamp > now or now - stamp > 86400:
-            return False
-        if any(inventory.get(key) != target[key] for key in ("os", "os_version", "arch")):
-            return False
-        package = inventory["packages"].get(plan["package"], {})
-        if package.get("installed_version") != plan["target_version"]:
-            return False
-        return self.wazuh.confirm_package(
-            target, plan["package"], result["installed_version"],
-            since=result["observed_at"], previous_version=plan["installed_version"],
-        ) is True
+        return self.verifier.verify(job, target, present, now)
