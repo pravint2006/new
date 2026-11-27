@@ -49,7 +49,7 @@ def validate_proposal(proposal, plan):
     return deepcopy(plan)
 
 
-def _endpoint(url):
+def _endpoint(url, *, litellm=False):
     if not isinstance(url, str) or not url or len(url) > 2048:
         raise ValueError("Invalid AI endpoint")
     if any(ord(character) < 33 or ord(character) == 127 for character in url):
@@ -59,13 +59,17 @@ def _endpoint(url):
         if (not parsed.hostname or parsed.username is not None or parsed.password is not None
                 or parsed.query or parsed.fragment or parsed.port == 0):
             raise ValueError("Invalid AI endpoint")
-        if parsed.scheme == "http":
+        if parsed.scheme == "http" and not litellm:
             # Only numeric loopback or the exact localhost name is eligible.
             # Other names resolving to loopback are deliberately excluded.
             if parsed.hostname != "localhost" and not ipaddress.ip_address(parsed.hostname).is_loopback:
                 raise ValueError("Unencrypted AI endpoint must use loopback")
         elif parsed.scheme != "https":
             raise ValueError("AI endpoint must use verified HTTPS")
+        if litellm:
+            if parsed.path.rstrip("/") not in ("/v1", "/v1/chat/completions"):
+                raise ValueError("LiteLLM endpoint must be an HTTPS /v1 base URL")
+            return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "/v1/chat/completions", "", ""))
         if parsed.path not in ("", "/", "/api/chat"):
             raise ValueError("AI endpoint must be the Ollama base URL or /api/chat")
     except (ValueError, TypeError) as error:
@@ -93,6 +97,10 @@ class Selector:
                 raise ValueError("NVIDIA NIM requires a credential and uses a fixed endpoint")
             model = NVIDIA_MODEL if model is None else model
             self.url = NVIDIA_URL
+        elif provider == "litellm":
+            if not token:
+                raise ValueError("LiteLLM requires a credential")
+            self.url = _endpoint(url, litellm=True)
         elif provider == "ollama":
             self.url = _endpoint(url) if url is not None else None
         else:
@@ -145,11 +153,14 @@ class Selector:
                 "type": "json_schema",
                 "json_schema": {"name": "approved_selection", "strict": True, "schema": schema},
             }
-            payload["max_tokens"] = 512
+            if self.provider == "litellm":
+                payload["max_completion_tokens"] = 2048
+            else:
+                payload["max_tokens"] = 512
             if self.provider == "openrouter":
                 payload["provider"] = {"require_parameters": True}
                 payload["reasoning"] = {"enabled": False}
-            else:
+            elif self.provider == "nvidia":
                 payload["reasoning_effort"] = "none"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.token:

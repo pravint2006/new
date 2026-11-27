@@ -145,6 +145,25 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             selector.Selector(provider="nvidia", token="test-key", url="https://example.com")
 
+    def test_litellm_chat_completions_payload(self):
+        model = selector.Selector("https://proxy.example/v1/", "gpt-5-mini-ai", "test-key", provider="litellm")
+        model._opener = Opener(json.dumps({"choices": [{
+            "finish_reason": "stop",
+            "message": {"role": "assistant", "content": json.dumps(proposal(self.plan))},
+        }]}).encode())
+        self.assertEqual(model.select(self.finding, self.evidence, self.plan), self.plan)
+        request = model._opener.request
+        self.assertEqual(request.full_url, "https://proxy.example/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        body = json.loads(request.data)
+        self.assertEqual(body["model"], "gpt-5-mini-ai")
+        self.assertEqual(body["max_completion_tokens"], 2048)
+        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        for url in ("http://localhost/v1", "https://proxy.example/api/chat",
+                    "https://user@proxy.example/v1", "https://proxy.example/v1?query=1"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                selector.Selector(url, "gpt-5-mini-ai", "test-key", provider="litellm")
+
     def test_openrouter_rejects_paid_model_redirect_target_and_unsafe_output(self):
         for options in ({"model": "provider/paid"}, {"url": "https://example.com"}):
             with self.assertRaises(ValueError):

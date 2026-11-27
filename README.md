@@ -314,3 +314,21 @@ file. Configure hosted NVIDIA NIM under the controller's `ai` key:
 The default model is `nvidia/nemotron-3.5-super-vl-120b-a12b`. Test on sanitized
 findings. The hosted request contains the CVE, package, and versions. A model
 error blocks that proposal, and model output must match the exact plan.
+
+### LiteLLM for planner tests
+
+Set a private `LITELLM_API_KEY` in the controller environment or credentials
+file, and set the controller's `ai` configuration:
+
+```json
+"ai": {
+  "provider": "litellm",
+  "url": "https://your-litellm-host.example/v1",
+  "model": "gpt-5-mini-ai",
+  "token_env": "LITELLM_API_KEY"
+}
+```
+
+The proxy must support strict JSON schemas on Chat Completions. The planner
+sends a CVE, package, and version tuple and accepts only the exact proposed
+selection. Use a proxy approved to receive those fields.
