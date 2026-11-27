@@ -1,5 +1,6 @@
 """Bounded per-endpoint authenticated HTTP transport."""
 
+import hashlib
 import hmac
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,16 +56,27 @@ def make_server(config, store, controller=None):
             # Authorization headers, endpoint results, and paths stay out of logs.
             return
 
-        def reply(self, status, body, content_type="application/json"):
-            raw = body if isinstance(body, bytes) else json.dumps(body, allow_nan=False).encode()
+        def reply(self, status, body, content_type="application/json", conditional=False):
+            raw = body if isinstance(body, bytes) else json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
+            etag = '"' + hashlib.sha256(raw).hexdigest() + '"' if conditional else None
+            if etag and self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "private, no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                return
             compressed = len(raw) > 4096 and "gzip" in self.headers.get("Accept-Encoding", "")
             if compressed:
-                raw = gzip.compress(raw, compresslevel=3, mtime=0)
+                raw = gzip.compress(raw, compresslevel=6, mtime=0)
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Vary", "Accept-Encoding")
             if compressed:
                 self.send_header("Content-Encoding", "gzip")
+            if etag:
+                self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -102,7 +114,7 @@ def make_server(config, store, controller=None):
             if self.path == "/api/dashboard":
                 if self.dashboard_access():
                     try:
-                        self.reply(200, snapshot(config, store, controller))
+                        self.reply(200, snapshot(config, store, controller), conditional=True)
                     except sqlite3.Error:
                         self.reply(503, {"error": "SQLite inventory is temporarily unavailable."})
                 return

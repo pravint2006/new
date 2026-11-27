@@ -95,3 +95,7 @@
   Existing monitored systems remain unenrolled for patch execution.
 - Avoid rewriting unchanged source payloads. Derive active observation freshness
   from the successful source generation and fetch long descriptions on demand.
+
+- Reduce table descriptions to 120 characters; keep complete text in the authenticated detail endpoint to cut initial inventory transfer.
+- Authenticate conditional dashboard requests before returning an ETag match; retain data only in tab memory and discard validators on lock.
+- Show connecting feedback, disable duplicate refreshes, and bound browser requests to 30 seconds so slow connections have visible progress and retry.

@@ -44,6 +44,7 @@ const jobStates = {
 let toastTimer;
 let refreshInProgress = false;
 let lastRefreshed = 0;
+let dashboardEtag = null;
 
 function relative(timestamp) {
   if (!timestamp) return "Never";
@@ -91,16 +92,21 @@ async function api(path, options = {}) {
     ...options.headers
   };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (path === "/api/dashboard" && state.data && dashboardEtag) headers["If-None-Match"] = dashboardEtag;
   const response = await fetch(path, {
+    signal: AbortSignal.timeout(30000),
     ...options,
     headers,
     credentials: "omit",
     cache: "no-store"
   });
+  if (response.status === 304 && path === "/api/dashboard" && state.data) return state.data;
+  if (path === "/api/dashboard" && response.ok) dashboardEtag = response.headers.get("ETag");
   const body = await response.json();
   if (!response.ok) {
     if (response.status === 401) {
       state.token = "";
+      dashboardEtag = null;
       $("#auth-overlay").hidden = false;
       $("#access-token").focus();
     }
@@ -112,6 +118,13 @@ async function api(path, options = {}) {
 async function refresh() {
   if (refreshInProgress) return;
   refreshInProgress = true;
+  const connectButton = $("#auth-form button[type=submit]");
+  connectButton.disabled = true;
+  connectButton.textContent = "Connecting…";
+  $("#auth-form").setAttribute("aria-busy", "true");
+  $("#refresh-button").disabled = true;
+  $("#source-status").textContent = "Loading inventory…";
+  if (!state.data) $("#auth-error").textContent = "Loading your workspace. This may take a few seconds.";
   try {
     state.data = await api("/api/dashboard");
     lastRefreshed = Date.now();
@@ -134,6 +147,10 @@ async function refresh() {
     }
   } finally {
     refreshInProgress = false;
+    connectButton.disabled = false;
+    connectButton.textContent = "Connect workspace";
+    $("#auth-form").setAttribute("aria-busy", "false");
+    $("#refresh-button").disabled = false;
   }
 }
 
@@ -502,6 +519,7 @@ $("#lock-button").addEventListener("click", () => {
   }
   state.token = "";
   state.data = null;
+  dashboardEtag = null;
   state.selected.clear();
   closeDrawer();
   $("#content").innerHTML = "";

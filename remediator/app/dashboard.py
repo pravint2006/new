@@ -63,7 +63,7 @@ def snapshot(config, store, controller):
             elif active:
                 reason = "A remediation job is already in progress for this package."
             findings.append({**finding, "severity": severity,
-                             "description": finding.get("description", "")[:350],
+                             "description": finding.get("description", "")[:120],
                              "target_name": target["display_name"], "managed": profile is not None,
                              "candidate_version": package.get("candidate_version"),
                              "repository_origin": package.get("repository_origin"),

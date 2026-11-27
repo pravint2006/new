@@ -150,11 +150,36 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(data["findings"][0]["can_fix"])
         self.assertIn("outside", data["findings"][0]["reason"])
 
+    def test_conditional_dashboard_requires_auth_and_changes_with_inventory(self):
+        def get(token, etag=None):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+            headers = {"Authorization": "Bearer " + token}
+            if etag:
+                headers["If-None-Match"] = etag
+            connection.request("GET", "/api/dashboard", headers=headers)
+            response = connection.getresponse()
+            result = response.status, response.getheader("ETag"), response.read()
+            connection.close()
+            return result
+
+        status, etag, body = get("O" * 40)
+        self.assertEqual(status, 200)
+        self.assertTrue(etag)
+        self.assertTrue(body)
+        self.assertEqual(get("O" * 40, etag), (304, etag, b""))
+        self.assertEqual(get("incorrect", etag)[0], 401)
+        self.source.findings.return_value = []
+        self.controller.refresh_findings()
+        changed_status, changed_etag, changed_body = get("O" * 40, etag)
+        self.assertEqual(changed_status, 200)
+        self.assertNotEqual(changed_etag, etag)
+        self.assertEqual(json.loads(changed_body)["findings"], [])
+
     def test_summary_limits_description_and_detail_reads_the_full_sqlite_record(self):
         self.source.findings.return_value = [{**self.finding, "description": "A" * 2000}]
         self.controller.refresh_findings()
         summary = self.request("/api/dashboard")[1]["findings"][0]
-        self.assertEqual(len(summary["description"]), 350)
+        self.assertEqual(len(summary["description"]), 120)
         status, detail = self.request("/api/findings/finding-1")
         self.assertEqual(status, 200)
         self.assertEqual(len(detail["finding"]["description"]), 2000)
