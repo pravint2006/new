@@ -307,7 +307,7 @@ nav button.active {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0 42px
+  padding: 0 32px
 }
 
 .breadcrumb {
@@ -368,9 +368,10 @@ nav button.active {
 }
 
 main {
-  max-width: 1700px;
-  margin: auto;
-  padding: 36px 42px 0
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 36px 32px 0
 }
 
 .page-heading {
@@ -1478,11 +1479,11 @@ input[type=checkbox]:checked:after {
   }
 
   main {
-    padding: 42px 52px 0
+    padding: 42px 32px 0
   }
 
   .topbar {
-    padding: 0 52px
+    padding: 0 32px
   }
 
   td {

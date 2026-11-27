@@ -75,3 +75,5 @@
   external systems to make the full UI usable before live credentials exist.
 - Use Node only in CI to syntax-check the browser script. The application and
   its static frontend require no Node installation or third-party Python runtime.
+- Use full-width dashboard content with 32px desktop padding to avoid centered
+  side gaps on wide displays and zoomed-out browser windows.
