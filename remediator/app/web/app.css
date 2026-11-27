@@ -1850,3 +1850,31 @@ input[type=checkbox]:checked:after {
 .page-size { display: flex; align-items: center; gap: 8px; }
 .page-size select { padding: 6px 10px; border: 1px solid #dde2ef; border-radius: 6px; color: inherit; background: white; }
 .table-footer { flex-wrap: wrap; gap: 12px; }
+
+.overview-readiness, .overview-breakdowns { margin-top: 20px; }
+.overview-readiness { margin-bottom: 20px; }
+.readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 18px;
+  padding: 20px 24px;
+  margin: 0;
+}
+.readiness-grid dt, .readiness-grid small, .overview-ranking small {
+  display: block;
+  color: #536078;
+  font-size: .875rem;
+}
+.readiness-grid dd { margin: 5px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.readiness-grid small { font-weight: 400; }
+.overview-ranking { list-style: none; margin: 0; padding: 0 24px; }
+.overview-ranking li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+.overview-ranking li + li { border-top: 1px solid #e4e8f1; }
+.overview-ranking strong { overflow-wrap: anywhere; }
+.overview-count { font-variant-numeric: tabular-nums; font-weight: 650; }

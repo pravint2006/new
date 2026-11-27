@@ -15,6 +15,7 @@ const state = {
   selected: new Set(),
   filters: {
     search: "",
+    exactPackage: false,
     severity: "all",
     asset: null,
     status: "all"
@@ -270,7 +271,8 @@ function filteredFindings() {
   return state.data.findings.filter((item) => {
     const text = `${item.cve} ${item.package} ${item.target_id} ${item.target_name || ""} ${item.description || ""}`.toLowerCase();
     const active = ["pending", "leased", "verifying"].includes(item.job_state);
-    return (!query || text.includes(query)) && (f.severity === "all" || item.severity === f.severity) &&
+    const matchesSearch = f.exactPackage ? item.package === f.search : !query || text.includes(query);
+    return matchesSearch && (f.severity === "all" || item.severity === f.severity) &&
       (f.asset === "all" || item.target_id === f.asset) &&
       (f.status === "all" || (f.status === "ready" && item.can_fix) || (f.status === "active" && active) || (f.status === "review" && !item.can_fix && !active));
   });
@@ -314,7 +316,7 @@ function attachFilters() {
     state.pageNumber = 1;
     renderRows();
   });
-  $("#finding-search").addEventListener("input", (event) => { state.filters.search = event.target.value; state.pageNumber = 1; renderRows(); });
+  $("#finding-search").addEventListener("input", (event) => { state.filters.search = event.target.value; state.filters.exactPackage = false; state.pageNumber = 1; renderRows(); });
   for (const [id, key] of [["severity-filter", "severity"], ["asset-filter", "asset"], ["status-filter", "status"]]) {
     document.getElementById(id).addEventListener("change", (event) => { state.filters[key] = event.target.value; state.pageNumber = 1; if (key === "asset") { state.selected.clear(); paint(); } else renderRows(); });
   }
@@ -344,16 +346,65 @@ function overviewPage() {
     <li>${severityBadge(item.severity)}<div><strong>${escapeHTML(item.cve)}</strong>
       <small>${escapeHTML(item.package)} · ${escapeHTML(item.target_name || item.target_id)}</small></div>
       <button class="button secondary" data-finding="${escapeHTML(item.id)}">Review</button></li>`).join("");
-  const mode = state.data.automatic ? "Automatic remediation is enabled." : "Your workspace is in click-to-fix mode.";
-  const explanation = state.data.automatic ? "Eligible findings are queued by the controller."
-    : "Choose a finding to start its validated remediation workflow.";
-  return `${stats()}<div class="overview-grid">
+  return `${stats()}${overviewReadiness()}<div class="overview-grid">
     <section class="panel"><div class="panel-title"><div><h2>Exposure by severity</h2>
       <p>Current active findings from Wazuh</p></div></div><div class="panel-body">${bars}</div></section>
-    <section class="panel"><div class="panel-title"><div><h2>Priority queue</h2><p>Highest-severity findings first</p></div></div>
-      <div class="panel-body"><ul class="priority-list">${priorities || empty("No active exposure", "Your latest inventory contains no active findings.")}</ul></div></section></div>
-    <div class="flow-note"><span class="flow-icon" aria-hidden="true">◇</span>
-      <span><strong>${mode}</strong> ${explanation} Jobs run one server at a time.</span></div>`;
+    <section class="panel"><div class="panel-title"><div><h2>Priority findings</h2><p>Highest-severity findings first</p></div></div>
+      <div class="panel-body">${priorities ? `<ul class="priority-list">${priorities}</ul>` : empty("No active exposure", "Your latest inventory contains no active findings.")}</div></section></div>
+    ${overviewBreakdowns()}`;
+}
+
+function overviewReadiness() {
+  const {assets, findings, jobs, halted, automatic, sync, settings} = state.data;
+  const enrolled = assets.filter((asset) => asset.managed);
+  const connected = enrolled.filter((asset) => asset.online).length;
+  const ready = findings.filter((item) => item.can_fix).length;
+  const active = jobs.filter((job) => ["pending", "leased", "verifying"].includes(job.state)).length;
+  const attention = jobs.filter((job) => ["failed", "reconciliation_required"].includes(job.state)).length;
+  const status = halted ? "Dispatch paused" : !assets.length ? "Awaiting agents" : !enrolled.length ? "Monitoring only"
+    : automatic ? "Automatic remediation" : "Click to fix";
+  let explanation = "Select an agent or package below to review findings.";
+  if (halted) explanation = "Review failed or interrupted jobs before dispatch can resume.";
+  else if (assets.length && !enrolled.length) explanation = "Enroll a supported agent and connect its patch connector to enable fixes.";
+  else if (sync.error) explanation = "Restore Wazuh synchronization before starting a fix.";
+  else if (enrolled.length && !connected) explanation = "Connect an enrolled agent to receive and run patch jobs.";
+  return `<section class="panel overview-readiness" aria-label="Remediation readiness">
+    <div class="panel-title"><div><h2>${status}</h2><p>${explanation}</p></div>
+      <button class="button secondary" data-page="assets">View assets</button></div>
+    <dl class="readiness-grid">
+      <div><dt>Enrolled agents</dt><dd>${enrolled.length} of ${assets.length}</dd></div>
+      <div><dt>Connected patch agents</dt><dd>${connected}</dd></div>
+      <div><dt>Ready for preflight</dt><dd>${ready.toLocaleString()}</dd></div>
+      <div><dt>Jobs active / need review</dt><dd>${active} / ${attention}</dd></div>
+      <div><dt>Planner</dt><dd>${escapeHTML(settings.selection)}${settings.selection === "AI assisted" && settings.model ? `<small>${escapeHTML(settings.model)}</small>` : ""}</dd></div>
+      <div><dt>Last Wazuh sync</dt><dd>${escapeHTML(date(sync.last_success))}</dd></div>
+    </dl></section>`;
+}
+
+function overviewBreakdowns() {
+  const agents = new Map(state.data.assets.map((asset) => [asset.id, {asset, critical: 0, high: 0}]));
+  const packages = new Map();
+  for (const finding of state.data.findings) {
+    const agent = agents.get(finding.target_id);
+    if (agent && finding.severity === "Critical") agent.critical++;
+    if (agent && finding.severity === "High") agent.high++;
+    packages.set(finding.package, (packages.get(finding.package) || 0) + 1);
+  }
+  const agentRows = [...agents.values()].sort((a, b) => b.asset.vulnerabilities - a.asset.vulnerabilities)
+    .slice(0, 5).map(({asset, critical, high}) => `
+    <li><div><strong>${escapeHTML(asset.display_name || asset.id)}</strong>
+      <small>${critical.toLocaleString()} critical · ${high.toLocaleString()} high · ${!asset.managed ? "Monitoring only" : asset.online ? "Connector online" : "Connector offline"}</small></div>
+      <span class="overview-count">${asset.vulnerabilities.toLocaleString()}</span>
+      <button class="button secondary" data-asset="${escapeHTML(asset.id)}" aria-label="View findings for ${escapeHTML(asset.display_name || asset.id)}">View</button></li>`).join("");
+  const packageRows = [...packages].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5)
+    .map(([name, count]) => `<li><strong>${escapeHTML(name)}</strong><span class="overview-count">${count.toLocaleString()}</span>
+      <button class="button secondary" data-overview-package="${escapeHTML(name)}" aria-label="View findings for package ${escapeHTML(name)}">View</button></li>`).join("");
+  return `<div class="overview-grid overview-breakdowns">
+    <section class="panel"><div class="panel-title"><div><h2>Most affected agents</h2><p>Top 5 by active findings</p></div><button class="button secondary" data-page="assets">All assets</button></div>
+      ${agentRows ? `<ul class="overview-ranking">${agentRows}</ul>` : empty("No agents discovered", "Agent exposure appears after inventory sync.")}</section>
+    <section class="panel"><div class="panel-title"><div><h2>Most affected packages</h2><p>Top 5 by active findings across agents</p></div></div>
+      ${packageRows ? `<ul class="overview-ranking">${packageRows}</ul>` : empty("No package findings", "Affected packages appear after inventory sync.")}</section>
+    </div>`;
 }
 
 function assetsPage() {
@@ -506,9 +557,10 @@ document.addEventListener("click", (event) => {
     state.pageNumber = Number(button.dataset.pagination);
     renderRows();
   }
-  if (button.dataset.asset) {
-    state.filters.asset = button.dataset.asset;
-    state.filters.search = "";
+  if (button.dataset.asset || button.dataset.overviewPackage) {
+    state.filters.asset = button.dataset.asset || "all";
+    state.filters.search = button.dataset.overviewPackage || "";
+    state.filters.exactPackage = Boolean(button.dataset.overviewPackage);
     state.filters.severity = "all";
     state.filters.status = "all";
     state.selected.clear();
